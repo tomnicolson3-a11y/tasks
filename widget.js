@@ -248,9 +248,10 @@ function keepSession(r){const s={access_token:r.access_token,refresh_token:r.ref
 async function http(path,{method='GET',body,token,prefer}={}){
   const req=new Request(CONFIG.url.replace(/\/$/,'')+path);
   req.method=method;req.timeoutInterval=20;
-  req.headers={apikey:CONFIG.key,'Content-Type':'application/json'};
-  if(token)req.headers.Authorization='Bearer '+token;
-  if(prefer)req.headers.Prefer=prefer;
+  const h={apikey:CONFIG.key,'Content-Type':'application/json'};
+  if(token)h.Authorization='Bearer '+token;
+  if(prefer)h.Prefer=prefer;
+  req.headers=h; // assign once: Scriptable ignores changes made to req.headers after it is set
   if(body!==undefined)req.body=JSON.stringify(body);
   const txt=await req.loadString();
   const code=(req.response&&req.response.statusCode)||0;
