@@ -304,6 +304,7 @@ async function addToCalendar(t,pageName){
   }catch(e){return false}
 }
 
+function whenText(d){const f=TaskNLP.fmtDate(d);return /^(Today|Tomorrow|Yesterday)$/.test(f)?f.toLowerCase():f}
 async function handleSay(text){
   const data=await loadItems();const{pages,tasks}=data;
   const ctx={pages:pageList(pages).map(p=>({id:p.id,name:String(p.name||'')})),tasks:Object.values(tasks).filter(t=>pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:t.status==='done'?'done':t.status||'todo',due:t.due||'',time:t.time||''})),dmy:!/US$/i.test(Device.locale()||'')};
@@ -322,7 +323,7 @@ async function handleSay(text){
         if(!pid)pid=await defaultPage();
         const id=uid('t');const t={k:'t',page:pid,title:a.title,status:'todo',pri:a.pri||0,due:a.due||'',time:a.time||'',tags:a.tags||[],notes:'',subs:[],created:Date.now(),order:pageMin(pid)-1};
         await save(id,t);tasks[id]=Object.assign(t,{id});
-        let m='Added '+a.title+(a.due?' for '+TaskNLP.fmtDate(a.due).toLowerCase()+(a.time?' at '+TaskNLP.fmtTime(a.time):''):'');
+        let m='Added '+a.title+(a.due?' for '+whenText(a.due)+(a.time?' at '+TaskNLP.fmtTime(a.time):''):'');
         if(a.cal){if(!a.due)m+=', but it needs a date to go on your calendar';else if(await addToCalendar(t,pages[pid].name))m+=' and put it on your calendar';else m+=', but I couldn’t add it to your calendar';}
         msgs.push(m);continue;
       }
@@ -331,7 +332,7 @@ async function handleSay(text){
       else if(a.type==='reopen'){t.status='todo';t.doneAt=null;await save(t.id,strip(t));msgs.push('Reopened '+t.title)}
       else if(a.type==='delete'){await remove(t.id);delete tasks[t.id];msgs.push('Deleted '+t.title)}
       else if(a.type==='move'){t.page=a.page;t.order=pageMin(a.page)-1;await save(t.id,strip(t));msgs.push('Moved '+t.title+' to '+(pages[a.page].name||'that page'))}
-      else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';await save(t.id,strip(t));msgs.push('Moved '+t.title+' to '+(TaskNLP.fmtDate(t.due).toLowerCase()||'no date')+(t.time?' at '+TaskNLP.fmtTime(t.time):''))}
+      else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';await save(t.id,strip(t));msgs.push('Moved '+t.title+' to '+(whenText(t.due)||'no date')+(t.time?' at '+TaskNLP.fmtTime(t.time):''))}
     }catch(e){msgs.push('Couldn’t save “'+(a.title||'that')+'”: '+e.message)}
   }
   return msgs.join('. ')+'.';
@@ -382,6 +383,11 @@ function buildWidget(data,family,param,note){
   const head=w.addStack();head.centerAlignContent();
   txt(head,pick.title,family==='small'?14:15,COL.ink,'bold');head.addSpacer();
   txt(head,pick.count?pick.count+' '+pick.label:'',12,pick.label==='due'&&pick.list.some(t=>t.due<TaskNLP.ymd(new Date()))?COL.red:COL.mut,'semi');
+  if(family!=='small'){
+    head.addSpacer(10);
+    const add=head.addStack();add.url=addUrl();add.size=new Size(28,28);add.cornerRadius=14;add.backgroundColor=COL.acc;add.centerAlignContent();
+    const pi=add.addImage(SFSymbol.named('plus').image);pi.imageSize=new Size(13,13);pi.tintColor=new Color('#10131f');
+  }
   w.addSpacer(family==='small'?6:8);
   const list=pick.list.slice(0,rows);
   if(!list.length){const e=w.addText(pick.title==='Today'?'Nothing due. Enjoy the day.':'Nothing on this page.');e.font=Font.systemFont(13);e.textColor=COL.mut}
@@ -403,9 +409,21 @@ async function widgetData(){
 }
 
 /* ---------- main ---------- */
+function addUrl(){let n='Tasks';try{n=Script.name()||n}catch(e){}return 'scriptable:///run/'+encodeURIComponent(n)+'?action=add'}
+function closeApp(){try{if(typeof App!=='undefined'&&App.close)App.close()}catch(e){}}
+async function quickAdd(){
+  if(!getSession()&&!(await signIn())){closeApp();return}
+  const a=new Alert();a.title='New task';a.message='Write it naturally, e.g. “Call mom tomorrow at 3pm” or “Milk to groceries”. You can also use the keyboard’s microphone.';
+  a.addTextField('What needs doing?');a.addAction('Add');a.addAction('Speak instead');a.addCancelAction('Cancel');
+  const i=await a.present();let text='';
+  if(i===0)text=a.textFieldValue(0);else if(i===1){try{text=await Dictation.start()}catch(e){text=''}}
+  if(text&&text.trim()){let msg;try{msg=await handleSay(text)}catch(e){msg=e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message}await say(msg)}
+  closeApp();
+}
 async function main(){
   if(/PASTE|__SUPABASE/.test(CONFIG.url+CONFIG.key)){await say('This script is missing your Supabase details. Copy it again from Settings in the Tasks app.');return}
   const input=(args.shortcutParameter&&String(args.shortcutParameter))||(args.plainTexts&&args.plainTexts[0])||(args.queryParameters&&args.queryParameters.say)||'';
+  if(!config.runsInWidget&&args.queryParameters&&args.queryParameters.action==='add'){await quickAdd();return}
   if(config.runsInWidget){
     const{data,note}=await widgetData();
     Script.setWidget(buildWidget(data,config.widgetFamily||'medium',(args.widgetParameter||'').trim(),note));return;
