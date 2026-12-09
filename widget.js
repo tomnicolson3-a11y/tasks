@@ -4,7 +4,7 @@
 /* Tasks for Scriptable: home-screen and lock-screen widget, Siri voice commands, quick add.
    Get this script with your details filled in from the Tasks app: Settings → Copy widget script. */
 const CONFIG={url:"__SUPABASE_URL__",key:"__SUPABASE_KEY__",site:"__SITE_URL__"};
-const SCRIPT_VERSION="20261209182458"; // checked by the self-updater; set when the script is built
+const SCRIPT_VERSION="20261209183126"; // checked by the self-updater; set when the script is built
 /* Natural-language task parser, shared by the Tasks web app and the phone widget script.
    TaskNLP.parse("Call mom tomorrow at 3pm high priority", {pages, tasks}) -> [{type:'add', title:'Call mom', due:'2026-12-10', time:'15:00', pri:3, ...}] */
 const TaskNLP=(()=>{
@@ -417,10 +417,14 @@ function pickTasks(data,param){
     const pg=pageList(pages).find(p=>String(p.name||'').toLowerCase()===param.toLowerCase());
     if(pg){const shop=TaskNLP.isShop(pg),l=open.filter(t=>t.page===pg.id).sort((a,b)=>(+a.order||0)-(+b.order||0));return{title:pg.name||'Untitled',list:l,count:l.length,label:shop?'to buy':'open',page:pg.id,shop}}
   }
+  // every open task (shopping lists aside): soonest due first, then the ones with no date, most important first
+  const pOrd=id=>+((pages[id]||{}).order)||0;
   const by=(a,b)=>String(a.due).localeCompare(String(b.due))||String(a.time||'99').localeCompare(String(b.time||'99'))||(b.pri|0)-(a.pri|0);
-  const due=open.filter(t=>t.due&&t.due<=today).sort(by);
-  const soon=open.filter(t=>t.due&&t.due>today&&t.due<=week).sort(by);
-  return{title:'Today',list:due.concat(soon),count:due.length,label:'due'};
+  const undated=(a,b)=>(b.pri|0)-(a.pri|0)||pOrd(a.page)-pOrd(b.page)||(+a.order||0)-(+b.order||0);
+  const tasksOnly=open.filter(t=>!TaskNLP.isShop(pages[t.page]));
+  const dated=tasksOnly.filter(t=>t.due).sort(by),none=tasksOnly.filter(t=>!t.due).sort(undated);
+  const nDue=dated.filter(t=>t.due<=today).length;
+  return{title:nDue?'Today':'Tasks',list:dated.concat(none),count:nDue||tasksOnly.length,label:nDue?'due':'open',all:true};
 }
 function rightLabel(t){
   const today=TaskNLP.ymd(new Date());
@@ -446,9 +450,9 @@ function buildWidget(data,family,param,note){
   }
   if(family==='accessoryInline'){w.addText(pick.count+' '+pick.label+(pick.list[0]?' · '+pick.list[0].title:''));return w}
   if(family==='accessoryRectangular'){
-    txt(w,pick.count+' '+pick.label+' '+(pick.title==='Today'?'today':'· '+pick.title),12,Color.white(),'bold');
+    txt(w,pick.all?(pick.label==='due'?pick.count+' due today':pick.count?pick.count+' open task'+(pick.count>1?'s':''):'Tasks'):pick.count+' '+pick.label+' · '+pick.title,12,Color.white(),'bold');
     for(const t of pick.list.slice(0,2)){const r=rightLabel(t);txt(w,'○ '+t.title+(r.text&&r.text!=='Today'?' · '+r.text:''),12,Color.white())}
-    if(!pick.list.length)txt(w,pick.shop?'Nothing to buy':'Nothing due',12,Color.white());
+    if(!pick.list.length)txt(w,pick.shop?'Nothing to buy':'All clear',12,Color.white());
     return w;
   }
   const rows=family==='small'?4:family==='medium'?4:family==='extraLarge'?12:11;
@@ -463,13 +467,13 @@ function buildWidget(data,family,param,note){
   }
   w.addSpacer(family==='small'?6:8);
   const list=pick.list.slice(0,rows);
-  if(!list.length){const e=w.addText(pick.title==='Today'?'Nothing due. Enjoy the day.':pick.shop?'Nothing to buy.':'Nothing on this page.');e.font=Font.systemFont(13);e.textColor=COL.mut}
+  if(!list.length){const e=w.addText(pick.all?'All clear. Nothing to do.':pick.shop?'Nothing to buy.':'Nothing on this page.');e.font=Font.systemFont(13);e.textColor=COL.mut}
   for(const t of list){
     const row=w.addStack();row.centerAlignContent();row.spacing=7;
     if(family!=='small')row.url=runUrl({action:'done',id:t.id,p:param});
     const sym=SFSymbol.named(t.pri>=3?'exclamationmark.circle':'circle');const im=row.addImage(sym.image);im.imageSize=new Size(13,13);im.tintColor=new Color(PRIC[t.pri|0]||PRIC[0]);
     txt(row,t.title,family==='small'?12:13,COL.ink);
-    if(family!=='small'){row.addSpacer();const r=rightLabel(t);if(r.text)txt(row,r.text,11,r.color,'semi')}
+    if(family!=='small'){row.addSpacer();const r=rightLabel(t);if(r.text)txt(row,r.text,11,r.color,'semi');else if(pick.all&&data.pages[t.page])txt(row,data.pages[t.page].name||'',11,COL.dim)}
     w.addSpacer(family==='small'?4:5);
   }
   w.addSpacer();
@@ -534,7 +538,7 @@ async function tickSheet(param,firstId){
     tbl.removeAllRows();
     const h=new UITableRow();h.isHeader=true;h.height=64;
     const hc=h.addText(pick.title,note||(pick.shop?'Tap items as they go in the basket.':'Tap a task to tick it off.'));hc.titleFont=Font.boldSystemFont(22);hc.subtitleFont=Font.systemFont(13);hc.subtitleColor=Color.gray();tbl.addRow(h);
-    if(!list.length){const r=new UITableRow();r.addText(pick.shop?'Nothing to buy.':'Nothing due.').titleColor=Color.gray();tbl.addRow(r)}
+    if(!list.length){const r=new UITableRow();r.addText(pick.shop?'Nothing to buy.':'All clear.').titleColor=Color.gray();tbl.addRow(r)}
     for(const t of list){
       const r=new UITableRow();r.height=54;r.dismissOnSelect=false;const done=t.status==='done';
       const ic=r.addText(done?'✓':'○');ic.widthWeight=10;ic.titleFont=Font.boldSystemFont(22);ic.titleColor=done?Color.green():new Color(PRIC[t.pri|0]||PRIC[0]);
