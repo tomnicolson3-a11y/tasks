@@ -15,7 +15,10 @@ function ics(tasks: any[], opt: any){
     const[y,m,d]=t.due.split('-').map(Number),f=x=>x.toISOString().slice(0,16).replace(/[-:]/g,'')+'00';
     L.push('BEGIN:VEVENT','UID:'+String(t.id).replace(/[^\w-]/g,'')+'@tasks','DTSTAMP:'+stamp,'SUMMARY:'+icsText(t.title||'Task'));
     const timed=/^\d\d:\d\d$/.test(t.time||'');
-    if(timed){const[h,mi]=t.time.split(':').map(Number);const st=new Date(Date.UTC(y,m-1,d,h,mi));L.push('DTSTART:'+f(st),'DTEND:'+f(new Date(st.getTime()+30*60000)))}
+    if(timed){const[h,mi]=t.time.split(':').map(Number);const st=new Date(Date.UTC(y,m-1,d,h,mi));let en;
+      if(/^\d\d:\d\d$/.test(t.end||'')){const[eh,em]=t.end.split(':').map(Number);en=new Date(Date.UTC(y,m-1,d,eh,em));if(en<=st)en=new Date(en.getTime()+864e5)}
+      else en=new Date(st.getTime()+((+t.dur>0?+t.dur:30))*60000);
+      L.push('DTSTART:'+f(st),'DTEND:'+f(en))}
     else{const nd=new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10).replace(/-/g,'');L.push('DTSTART;VALUE=DATE:'+t.due.replace(/-/g,''),'DTEND;VALUE=DATE:'+nd)}
     const subs=Array.isArray(t.subs)?t.subs.map(s=>(s.d?'☑ ':'☐ ')+s.t):[];
     const desc=[t.notes||'',subs.join('\n'),opt.pageName?('Page: '+opt.pageName(t.page)):''].filter(Boolean).join('\n\n');

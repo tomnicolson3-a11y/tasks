@@ -17,6 +17,8 @@ const moIndex=s=>MO.findIndex(m=>m.startsWith(s.toLowerCase().slice(0,3)));
 const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const P="(?:(?:due|by|on|before|until|till|this\\s+coming|coming)\\s+){0,2}";
 const PRIW={urgent:4,top:4,highest:4,high:3,important:3,medium:2,med:2,normal:2,low:1,lowest:1,'1':4,one:4,'2':3,two:3,'3':2,three:2,'4':1,four:1};
+const addMins=(t,n)=>{const[h,m]=t.split(':').map(Number);const x=((h*60+m+Math.round(n))%1440+1440)%1440;return pad(Math.floor(x/60))+':'+pad(x%60)};
+const minsBetween=(a,b)=>{const[h1,m1]=a.split(':').map(Number),[h2,m2]=b.split(':').map(Number);let d=h2*60+m2-(h1*60+m1);if(d<=0)d+=1440;return d};
 const HINT={morning:'09:00',afternoon:'14:00',evening:'18:00',night:'20:00',tonight:'19:00'};
 
 function stripPolite(s){
@@ -48,7 +50,7 @@ function pageByName(name,pages){name=String(name).toLowerCase().replace(/^(?:my|
 
 function parseOne(src,ctx){
   const now=ctx.now,today=day0(now);
-  const out={type:'add',title:'',due:'',time:'',pri:0,tags:[],page:'',newPage:'',cal:false,_d:false};
+  const out={type:'add',title:'',due:'',time:'',end:'',dur:0,pri:0,tags:[],page:'',newPage:'',cal:false,_d:false};let allDay=false;
   let hint='';
   let s=' '+stripLead(String(src).trim()).replace(/[“”]/g,'"').replace(/[’]/g,"'").replace(/\b([ap])\.m\.?/gi,'$1m').replace(/\s+/g,' ').trim()+' ';
   s=s.replace(/([,!?;])(?=\s)/g,' ').replace(/\.(?=\s)/g,' ');
@@ -107,11 +109,28 @@ function parseOne(src,ctx){
   const fixYear=(y,mo,d)=>{let dt=new Date(y||today.getFullYear(),mo,d);if(!y&&dt<today)dt=new Date(today.getFullYear()+1,mo,d);return dt};
   if(!out._d)cut(R('\\s'+P+'(?:the\\s)?(\\d{1,2})(?:st|nd|rd|th)?\\s(?:of\\s)?'+MORE+'(?:\\s(\\d{4}))?(?=\\s)'),(m,d,mo,y)=>{if(+d<1||+d>31)return false;setD(fixYear(y&&+y,moIndex(mo),+d))});
   if(!out._d)cut(R('\\s'+P+MORE+'\\s(?:the\\s)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s(\\d{4}))?(?=\\s)'),(m,mo,d,y)=>{if(+d<1||+d>31)return false;setD(fixYear(y&&+y,moIndex(mo),+d))});
-  if(!out._d)cut(R('\\s'+P+'(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?(?=\\s)'),(m,a,b,y)=>{
+  if(!out._d)cut(R('\\s'+P+'(\\d{1,2})(?:/(\\d{1,2})(?:/(\\d{2,4}))?|-(\\d{1,2})-(\\d{2,4}))(?=\\s)'),(m,a,b,y,b2,y2)=>{b=b||b2;y=y||y2;
     let mo=ctx.dmy?+b:+a,d=ctx.dmy?+a:+b;if(mo<1||mo>12||d<1||d>31)return false;if(y&&y.length===2)y='20'+y;setD(fixYear(y&&+y,mo-1,d))});
   if(!out._d)cut(R('\\s'+P+'the\\s(\\d{1,2})(?:st|nd|rd|th)(?=\\s)'),(m,d)=>{d=+d;if(d<1||d>31)return false;let dt=new Date(today.getFullYear(),today.getMonth(),d);if(dt<today)dt=new Date(today.getFullYear(),today.getMonth()+1,d);setD(dt)});
   // times
   cut(/\s(?:in\sthe|this|at)\s(morning|afternoon|evening|night)(?=\s)/gi,(m,h)=>{hint=h.toLowerCase()});
+  cut(/\s(?:all[\s-]day|the\swhole\sday)(?=\s)/i,()=>{allDay=true});
+  cut(R('\\sfor\\s(?:about\\s|around\\s|roughly\\s)?(\\d+(?:\\.\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|half\\san?)\\s(hours?|hrs?|minutes?|mins?)(\\sand\\sa\\shalf)?(?=\\s)'),(m,n,u,half)=>{
+    let k=/^half/i.test(n)?0.5:/^[\d.]+$/.test(n)?parseFloat(n):(NUMW[n.toLowerCase()]||1);if(half)k+=0.5;out.dur=Math.round(k*(/^h/i.test(u)?60:1))});
+  const T12='(\\d{1,2})(?::(\\d{2}))?\\s?(am|pm)?';
+  cut(R('\\s(?:(from|between|at|@)\\s?)?'+T12+'\\s?(?:-|–|—|to|until|till|and)\\s?'+T12+'(?=\\s)'),(m,pre,h1,m1,a1,h2,m2,a2)=>{
+    pre=(pre||'').toLowerCase();
+    if(/\sand\s/i.test(m)&&pre!=='between')return false;
+    if(!(a1||a2||pre||m1||m2))return false;
+    const s0=+h1,e0=+h2,sm=+(m1||0),em=+(m2||0);if(s0>23||e0>23||sm>59||em>59)return false;
+    const to24=(h,ap)=>{ap=(ap||'').toLowerCase();if(ap==='pm'&&h<12)return h+12;if(ap==='am'&&h===12)return 0;return h};
+    let sa=a1,ea=a2;
+    if(!sa&&ea&&s0<=12){const eH=to24(e0,ea);sa=to24(s0,ea)*60+sm>eH*60+em?(ea.toLowerCase()==='pm'?'am':'pm'):ea}
+    if(sa&&!ea&&e0<=12){const sH=to24(s0,sa);ea=to24(e0,sa)*60+em<=sH*60+sm?(sa.toLowerCase()==='am'?'pm':'am'):sa}
+    let S=sa?to24(s0,sa):s0,E=ea?to24(e0,ea):e0;
+    if(!sa&&!ea){if(S<12&&((hint&&hint!=='morning')||(!hint&&S>=1&&S<=7)))S+=12;while(E<12&&E*60+em<=S*60+sm)E+=12}
+    out.time=pad(S)+':'+pad(sm);out.end=pad(E)+':'+pad(em);
+  });
   const setT=(h,mi,ap)=>{h=+h;mi=+(mi||0);if(h>23||mi>59)return false;ap=(ap||'').toLowerCase();
     if(ap==='pm'&&h<12)h+=12;else if(ap==='am'&&h===12)h=0;
     else if(!ap&&h<=12){if(hint&&hint!=='morning'&&h<12)h+=12;else if(!hint&&h>=1&&h<=7)h+=12}
@@ -122,6 +141,8 @@ function parseOne(src,ctx){
   if(!out.time)cut(/\s(\d{1,2}):(\d{2})(?=\s)/,(m,h,mi)=>setT(h,mi));
   if(!out.time)cut(/\s(?:at\s|by\s|around\s)?(noon|midday|midnight)(?=\s)/i,(m,w)=>{out.time=/midn/i.test(w)?'23:59':'12:00'});
   if(!out.time&&hint&&HINT[hint])out.time=HINT[hint];
+  if(allDay){out.time='';out.end='';out.dur=0}
+  if(out.time&&!out.end&&out.dur)out.end=addMins(out.time,out.dur);
   if(out.time&&!out.due){const[h,mi]=out.time.split(':').map(Number);const t=new Date(today.getFullYear(),today.getMonth(),today.getDate(),h,mi);out.due=ymd(t>now?today:plus(today,1))}
   out.title=cleanTitle(s);
   out.tags=[...new Set(out.tags)];
@@ -151,7 +172,9 @@ function command(c,ctx){
   if((m=s.match(/^(?:move|push|postpone|reschedule|change|shift|bump|delay)\s+(.+?)\s+(?:to|until|till|for)\s+(.+)$/i))){
     const t=find(m[1],ctx,0.6);
     if(t){const pg=pageByName(m[2],ctx.pages||[]);if(pg)return{type:'move',id:t.id,title:t.title,page:pg.id};
-      const d=parseOne('x '+m[2],ctx);if(d._d||d.time)return{type:'reschedule',id:t.id,title:t.title,due:d._d?d.due:(t.due||d.due),time:d.time||(d._d?'':t.time||'')}}
+      const d=parseOne('x '+m[2],ctx);
+      if(d._d||d.time){const time=d.time||t.time||'';let end=d.time?(d.end||(d.dur?addMins(d.time,d.dur):(t.time&&t.end?addMins(d.time,minsBetween(t.time,t.end)):''))):(t.end||'');
+        return{type:'reschedule',id:t.id,title:t.title,due:d._d?d.due:(t.due||d.due),time,end:time?end:''}}}
   }
   return null;
 }
@@ -171,15 +194,16 @@ function parse(text,ctx){
     const group=[];
     for(const p of listSplit(c)){
       const a=parseOne(p,ctx);
-      if(!a.title){const g=group[group.length-1];if(g){for(const k of ['due','time','page','newPage'])if(a[k])g[k]=a[k];if(a.pri)g.pri=a.pri;if(a.cal)g.cal=true;g.tags=[...new Set(g.tags.concat(a.tags))]}continue}
+      if(!a.title){const g=group[group.length-1];if(g){for(const k of ['due','time','end','dur','page','newPage'])if(a[k])g[k]=a[k];if(a.pri)g.pri=a.pri;if(a.cal)g.cal=true;g.tags=[...new Set(g.tags.concat(a.tags))]}continue}
       group.push(a);
     }
-    if(group.length>1){const last=group[group.length-1];for(const g of group.slice(0,-1)){for(const k of ['due','time','page','newPage'])if(!g[k]&&last[k])g[k]=last[k];if(last.cal)g.cal=true}}
+    if(group.length>1){const last=group[group.length-1];for(const g of group.slice(0,-1)){for(const k of ['due','time','end','page','newPage'])if(!g[k]&&last[k])g[k]=last[k];if(last.cal)g.cal=true}}
     out.push(...group);
   }
   return out.map(a=>{delete a._d;return a});
 }
 function fmtTime(t){if(!/^\d\d:\d\d$/.test(t||''))return '';const[h,m]=t.split(':').map(Number);return new Date(2000,0,1,h,m).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
+function fmtRange(a,b){const s=fmtTime(a);if(!s)return '';const e=fmtTime(b);if(!e)return s;const sp=s.match(/\s?([AaPp]\.?[Mm]\.?)$/),ep=e.match(/\s?([AaPp]\.?[Mm]\.?)$/);return (sp&&ep&&sp[1]===ep[1]?s.slice(0,-sp[0].length):s)+'–'+e}
 function fmtDate(d,now){
   if(!/^\d{4}-\d\d-\d\d$/.test(d||''))return '';now=now||new Date();
   const[y,m,dd]=d.split('-').map(Number);const dt=new Date(y,m-1,dd),k=Math.round((dt-day0(now))/864e5);
@@ -190,7 +214,7 @@ function fmtDate(d,now){
 const PRIN=['','Low','Medium','High','Urgent'];
 function describe(a,pages){
   const pg=id=>{const p=(pages||[]).find(x=>x.id===id);return p?(p.name||'Untitled'):''};
-  const when=[fmtDate(a.due),fmtTime(a.time)].filter(Boolean).join(' ');
+  const when=[fmtDate(a.due),fmtRange(a.time,a.end)].filter(Boolean).join(' ')+(!a.end&&a.dur?' ('+(a.dur%60?a.dur+' min':(a.dur/60)+' hr')+')':'');
   if(a.type==='add')return [a.title,when,PRIN[a.pri]||'',a.page?pg(a.page):a.newPage?a.newPage+' (new page)':'',...(a.tags||[]).map(t=>'#'+t),a.cal?'+ Calendar':''].filter(Boolean).join(' · ');
   if(a.type==='complete')return 'Check off: '+a.title;
   if(a.type==='reopen')return 'Reopen: '+a.title;
@@ -211,7 +235,10 @@ function ics(tasks,opt){
     const[y,m,d]=t.due.split('-').map(Number),f=x=>x.toISOString().slice(0,16).replace(/[-:]/g,'')+'00';
     L.push('BEGIN:VEVENT','UID:'+String(t.id).replace(/[^\w-]/g,'')+'@tasks','DTSTAMP:'+stamp,'SUMMARY:'+icsText(t.title||'Task'));
     const timed=/^\d\d:\d\d$/.test(t.time||'');
-    if(timed){const[h,mi]=t.time.split(':').map(Number);const st=new Date(Date.UTC(y,m-1,d,h,mi));L.push('DTSTART:'+f(st),'DTEND:'+f(new Date(st.getTime()+30*60000)))}
+    if(timed){const[h,mi]=t.time.split(':').map(Number);const st=new Date(Date.UTC(y,m-1,d,h,mi));let en;
+      if(/^\d\d:\d\d$/.test(t.end||'')){const[eh,em]=t.end.split(':').map(Number);en=new Date(Date.UTC(y,m-1,d,eh,em));if(en<=st)en=new Date(en.getTime()+864e5)}
+      else en=new Date(st.getTime()+((+t.dur>0?+t.dur:30))*60000);
+      L.push('DTSTART:'+f(st),'DTEND:'+f(en))}
     else{const nd=new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10).replace(/-/g,'');L.push('DTSTART;VALUE=DATE:'+t.due.replace(/-/g,''),'DTEND;VALUE=DATE:'+nd)}
     const subs=Array.isArray(t.subs)?t.subs.map(s=>(s.d?'☑ ':'☐ ')+s.t):[];
     const desc=[t.notes||'',subs.join('\n'),opt.pageName?('Page: '+opt.pageName(t.page)):''].filter(Boolean).join('\n\n');
@@ -223,7 +250,7 @@ function ics(tasks,opt){
   L.push('END:VCALENDAR');
   return L.map(fold).join('\r\n')+'\r\n';
 }
-return{parse,describe,fmtTime,fmtDate,ics,ymd};
+return{parse,describe,fmtTime,fmtRange,fmtDate,ics,ymd,addMins,minsBetween};
 })();
 if(typeof window!=='undefined')window.TaskNLP=TaskNLP;
 if(typeof module!=='undefined'&&module.exports)module.exports=TaskNLP;

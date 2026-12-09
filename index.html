@@ -158,6 +158,7 @@ body.drag{cursor:grabbing;-webkit-user-select:none;user-select:none}
 .seg button{flex:1;padding:6px 4px;border-radius:6px;color:var(--mut);min-height:36px;font-size:14px}
 .seg button.on{background:#33343d;color:var(--ink)}
 .dueBox{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dueBox .to{color:var(--dim);font-size:14px}
 .dueBox input{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:16px;min-height:42px}
 .mini{font-size:13px;color:var(--mut);border:1px solid var(--line);border-radius:7px;padding:5px 9px;min-height:34px}
 .mini:hover{color:var(--ink);border-color:#4a4a52}
@@ -281,7 +282,7 @@ body.gated{overflow:hidden}
       <select id="sort" aria-label="Sort"><option value="manual">Manual order</option><option value="due">Due date</option><option value="pri">Priority</option><option value="new">Newest</option></select>
     </div>
     <form id="quick" autocomplete="off"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="qa" placeholder="Add a task, or say what to do…" enterkeyhint="send" maxlength="500" aria-label="Add a task or give an instruction"><button type="button" id="mic" class="mic" aria-label="Speak" title="Speak" hidden><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button class="qgo" id="qgo" aria-label="Add" hidden><svg class="ico" viewBox="0 0 24 24" style="stroke-width:2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></form>
-    <p class="hint" id="hint">Write or speak naturally: <b>Call mom tomorrow at 3pm, high priority</b> · <b>Buy milk, eggs and bread to groceries</b> · <b>Mark call mom done</b> · <b>Push dentist to Friday</b></p>
+    <p class="hint" id="hint">Write or speak naturally: <b>Call mom tomorrow at 3pm, high priority</b> · <b>Party Saturday 3-10pm</b> · <b>Buy milk, eggs and bread to groceries</b> · <b>Mark call mom done</b> · <b>Push dentist to Friday</b></p>
     <div id="preview" class="preview" hidden></div>
   </div>
   <div id="view"></div>
@@ -292,7 +293,7 @@ body.gated{overflow:hidden}
   <div class="props">
     <span>Status</span><div class="seg" id="dStatus"><button data-s="todo">To do</button><button data-s="doing">Doing</button><button data-s="done">Done</button></div>
     <label for="dPri">Priority</label><select id="dPri"><option value="0">None</option><option value="1">Low</option><option value="2">Medium</option><option value="3">High</option><option value="4">Urgent</option></select>
-    <label for="dDue">When</label><div class="dueBox"><input type="date" id="dDue"><input type="time" id="dTime" aria-label="Time"><button class="mini" data-due="0">Today</button><button class="mini" data-due="1">Tomorrow</button><button class="mini" data-due="7">+1 week</button><button class="mini" id="dDueX">Clear</button></div>
+    <label for="dDue">When</label><div class="dueBox"><input type="date" id="dDue"><input type="time" id="dTime" aria-label="Start time"><span class="to" id="dTo">to</span><input type="time" id="dEnd" aria-label="End time"><button class="mini" data-due="0">Today</button><button class="mini" data-due="1">Tomorrow</button><button class="mini" data-due="7">+1 week</button><button class="mini" id="dDueX">Clear</button></div>
     <label for="dTagIn">Tags</label><div class="tagBox" id="dTags"><span id="dTagList" style="display:contents"></span><input id="dTagIn" placeholder="Add tag" maxlength="24" autocomplete="off" enterkeyhint="done"></div>
   </div>
   <button class="calbtn" id="dCal"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M12 14v4M10 16h4"/></svg><span>Add to Apple Calendar</span></button>
@@ -317,6 +318,7 @@ body.gated{overflow:hidden}
   <ul class="ex">
     <li>Remind me to call the plumber tomorrow at 3pm</li>
     <li>Dentist next Friday at 10:30 and add it to my calendar</li>
+    <li>Party Saturday 3-10pm · Gym at 6pm for an hour · Meeting tomorrow from 2 to 3:30</li>
     <li>Buy milk, eggs and bread to groceries</li>
     <li>Email Sarah about the budget by Friday, urgent, #work</li>
     <li>Mark call mom as done · Check off the invoice</li>
@@ -537,7 +539,7 @@ function meta(t,showPage){
   let h='';
   if(st(t)==='doing')h+='<span class="stat-doing">Doing</span>';
   if(showPage){const p=S.pages[t.page];if(p)h+=`<span class="pg"><i style="--c:${pcol(p)}"></i>${esc(p.name||'Untitled')}</span>`}
-  if(due)h+=`<span class="due ${!done&&k<0?'over':!done&&k===0?'today':''}">${svg(I.cal)}${esc(dueLabel(due))}${/^\d\d:\d\d$/.test(t.time||'')?' '+esc(TaskNLP.fmtTime(t.time)):''}</span>`;
+  if(due)h+=`<span class="due ${!done&&k<0?'over':!done&&k===0?'today':''}">${svg(I.cal)}${esc(dueLabel(due))}${/^\d\d:\d\d$/.test(t.time||'')?' '+esc(TaskNLP.fmtRange(t.time,t.end)):''}</span>`;
   if(t.pri|0)h+=`<span class="pri" style="--pc:${PRIC[t.pri|0]||'#888'}"><i></i>${PRI[t.pri|0]||''}</span>`;
   if(subs.length)h+=`<span>${svg(I.sub)}${sd}/${subs.length}</span>`;
   if(String(t.notes||'').trim())h+=`<span title="Has notes">${svg(I.note)}</span>`;
@@ -610,7 +612,7 @@ function renderDetail(){
   $('#dPage').innerHTML=pageList().map(p=>`<option value="${esc(p.id)}" ${p.id===t.page?'selected':''}>${esc(p.name||'Untitled')}</option>`).join('');
   set($('#dTitle'),String(t.title||''));grow($('#dTitle'));
   for(const b of document.querySelectorAll('#dStatus button'))b.classList.toggle('on',b.dataset.s===st(t));
-  set($('#dPri'),String(t.pri|0));set($('#dDue'),validDate(t.due));set($('#dTime'),/^\d\d:\d\d$/.test(t.time||'')?t.time:'');$('#dCal').disabled=!validDate(t.due);$('#dCal span').textContent=validDate(t.due)?'Add to Apple Calendar':'Set a date to add it to Calendar';
+  set($('#dPri'),String(t.pri|0));set($('#dDue'),validDate(t.due));set($('#dTime'),/^\d\d:\d\d$/.test(t.time||'')?t.time:'');set($('#dEnd'),/^\d\d:\d\d$/.test(t.end||'')?t.end:'');$('#dEnd').hidden=$('#dTo').hidden=!/^\d\d:\d\d$/.test(t.time||'');$('#dCal').disabled=!validDate(t.due);$('#dCal span').textContent=validDate(t.due)?'Add to Apple Calendar':'Set a date to add it to Calendar';
   $('#dTagList').innerHTML=tagsOf(t).map((g,i)=>`<span class="tag" style="--c:${tagColor(g)}">#${esc(g)}<button data-rmtag="${i}" aria-label="Remove tag">×</button></span>`).join('');
   const subs=subsOf(t),sd=subs.filter(s=>s.d).length;
   $('#dSubN').textContent=subs.length?`${sd} of ${subs.length}`:'';
@@ -664,7 +666,7 @@ $('#filter').onchange=e=>{S.filter=e.target.value;renderMain()};
 $('#sort').onchange=e=>{S.sort=e.target.value;saveUi();renderMain()};
 /* ---------- natural language and voice ---------- */
 const siteUrl=()=>location.origin+location.pathname;
-function nlpCtx(){return{pages:pageList().map(p=>({id:p.id,name:String(p.name||'')})),tasks:Object.values(S.tasks).filter(t=>S.pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:st(t),due:validDate(t.due),time:t.time||''})),dmy:!/^en-US/i.test(navigator.language||'en-US')}}
+function nlpCtx(){return{pages:pageList().map(p=>({id:p.id,name:String(p.name||'')})),tasks:Object.values(S.tasks).filter(t=>S.pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:st(t),due:validDate(t.due),time:t.time||'',end:t.end||''})),dmy:!/^en-US/i.test(navigator.language||'en-US')}}
 function defaultPage(){if(S.pages[S.cur])return S.cur;const ps=pageList();return ps.length?ps[0].id:newPage('Inbox')}
 function runSay(text){
   text=String(text||'').trim();if(!text||!me)return 0;
@@ -678,9 +680,9 @@ function runSay(text){
       let pid=a.page&&S.pages[a.page]?a.page:'';
       if(!pid&&a.newPage){const ex=pageList().find(p=>String(p.name||'').toLowerCase()===a.newPage.toLowerCase());if(ex)pid=ex.id;else{pid=newPage(a.newPage);fresh(pid)}}
       if(!pid){const had=pageList().length;pid=defaultPage();if(!had)fresh(pid)}
-      const id=newTask(pid,{data:{title:a.title,due:a.due,time:a.time,pri:a.pri,tags:a.tags}});fresh(id);
+      const id=newTask(pid,{data:{title:a.title,due:a.due,time:a.time,end:a.end||'',dur:a.dur||0,pri:a.pri,tags:a.tags}});fresh(id);
       if(a.cal)calTask=id;
-      msgs.push('Added “'+a.title+'”'+(a.due?' for '+TaskNLP.fmtDate(a.due)+(a.time?' '+TaskNLP.fmtTime(a.time):''):'')+(pid!==S.cur?' to '+(S.pages[pid].name||'Untitled'):''));
+      msgs.push('Added “'+a.title+'”'+(a.due?' for '+TaskNLP.fmtDate(a.due)+(a.time?' '+TaskNLP.fmtRange(a.time,a.end):''):'')+(pid!==S.cur?' to '+(S.pages[pid].name||'Untitled'):''));
       continue;
     }
     const t=S.tasks[a.id];if(!t)continue;snap(a.id);
@@ -688,7 +690,7 @@ function runSay(text){
     else if(a.type==='reopen'){t.status='todo';t.doneAt=null;put(a.id);msgs.push('Reopened “'+t.title+'”')}
     else if(a.type==='delete'){delete S.tasks[a.id];if(S.open===a.id)S.open=null;put(a.id);msgs.push('Deleted “'+t.title+'”')}
     else if(a.type==='move'&&S.pages[a.page]){t.page=a.page;t.order=minMax(a.page)[0]-1;put(a.id);msgs.push('Moved “'+t.title+'” to '+(S.pages[a.page].name||'Untitled'))}
-    else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';put(a.id);msgs.push('Moved “'+t.title+'” to '+(TaskNLP.fmtDate(t.due)||'no date')+(t.time?' '+TaskNLP.fmtTime(t.time):''))}
+    else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';t.end=a.end||'';put(a.id);msgs.push('Moved “'+t.title+'” to '+(TaskNLP.fmtDate(t.due)||'no date')+(t.time?' '+TaskNLP.fmtRange(t.time,t.end):''))}
   }
   render();
   const ids=Object.keys(before);
@@ -795,8 +797,12 @@ for(const id of ['#dTitle','#dNotes'])$(id).addEventListener('blur',()=>{if(S.op
 $('#dStatus').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b&&T())setStatus(S.open,b.dataset.s)});
 $('#dPri').onchange=e=>{if(T()){upd(S.open,{pri:+e.target.value});render()}};
 $('#dDue').onchange=e=>{if(T()){upd(S.open,{due:validDate(e.target.value)});render()}};
-$('#dDueX').onclick=()=>{if(T()){upd(S.open,{due:'',time:''});render()}};
-$('#dTime').onchange=e=>{const t=T();if(!t)return;const v=/^\d\d:\d\d$/.test(e.target.value)?e.target.value:'';const o={time:v};if(v&&!validDate(t.due))o.due=ymd(new Date());upd(S.open,o);render()};
+$('#dDueX').onclick=()=>{if(T()){upd(S.open,{due:'',time:'',end:''});render()}};
+$('#dTime').onchange=e=>{const t=T();if(!t)return;const ok=x=>/^\d\d:\d\d$/.test(x||'');const v=ok(e.target.value)?e.target.value:'';const o={time:v};
+  if(v&&!validDate(t.due))o.due=ymd(new Date());
+  if(!v)o.end='';else if(ok(t.time)&&ok(t.end))o.end=TaskNLP.addMins(v,TaskNLP.minsBetween(t.time,t.end));else if(!ok(t.end)&&+t.dur>0)o.end=TaskNLP.addMins(v,+t.dur);
+  upd(S.open,o);render()};
+$('#dEnd').onchange=e=>{const t=T();if(!t)return;const v=/^\d\d:\d\d$/.test(e.target.value)?e.target.value:'';if(v&&!/^\d\d:\d\d$/.test(t.time||'')){toast('Set a start time first');e.target.value='';return}upd(S.open,{end:v});render()};
 $('#dCal').onclick=()=>{if(S.open)addToCalendar(S.open)};
 document.querySelectorAll('[data-due]').forEach(b=>b.onclick=()=>{if(T()){upd(S.open,{due:addDays(+b.dataset.due)});render()}});
 $('#dPage').onchange=e=>{const t=T();if(!t||!S.pages[e.target.value])return;const[mn]=minMax(e.target.value);upd(S.open,{page:e.target.value,order:mn-1});render();toast('Moved to '+(S.pages[e.target.value].name||'Untitled'))};
