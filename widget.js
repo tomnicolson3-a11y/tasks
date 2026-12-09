@@ -4,7 +4,7 @@
 /* Tasks for Scriptable: home-screen and lock-screen widget, Siri voice commands, quick add.
    Get this script with your details filled in from the Tasks app: Settings → Copy widget script. */
 const CONFIG={url:"__SUPABASE_URL__",key:"__SUPABASE_KEY__",site:"__SITE_URL__"};
-const SCRIPT_VERSION="20261209180902"; // checked by the self-updater; set when the script is built
+const SCRIPT_VERSION="20261209182458"; // checked by the self-updater; set when the script is built
 /* Natural-language task parser, shared by the Tasks web app and the phone widget script.
    TaskNLP.parse("Call mom tomorrow at 3pm high priority", {pages, tasks}) -> [{type:'add', title:'Call mom', due:'2026-12-10', time:'15:00', pri:3, ...}] */
 const TaskNLP=(()=>{
@@ -79,7 +79,9 @@ function parseOne(src,ctx){
     }
     if(out.page)break;
   }
-  if(!out.page)cut(/\s(?:to|on|in|into|onto)\s(?:my|the|our)\s([a-z][\w' -]{0,28}?)\s(?:list|page)(?=\s)/i,(m,n)=>{out.newPage=n.trim().replace(/\b\w/g,c=>c.toUpperCase())});
+  if(!out.page)cut(/\s(?:to|on|in|into|onto)\s(?:my\s|the\s|our\s)?(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?(?=\s)/i,()=>{out.newPage='Groceries'});
+  if(!out.page&&!out.newPage)cut(/^\s(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?\s*:\s*/i,()=>{out.newPage='Groceries'});
+  if(!out.page&&!out.newPage)cut(/\s(?:to|on|in|into|onto)\s(?:my|the|our)\s([a-z][\w' -]{0,28}?)\s(?:list|page)(?=\s)/i,(m,n)=>{out.newPage=n.trim().replace(/\b\w/g,c=>c.toUpperCase())});
   // priority
   cut(/\s!(urgent|high|medium|med|low|[1-4])(?=\s)/gi,(m,p)=>{out.pri=PRIW[p.toLowerCase()]||0});
   cut(/\s(?:(?:with|at|as|is|make\sit|it's|its)\s)?(?:a\s)?(urgent|top|highest|high|medium|normal|low|lowest)[\s-]priority(?=\s)/gi,(m,p)=>{out.pri=PRIW[p.toLowerCase()]});
@@ -140,7 +142,7 @@ function parseOne(src,ctx){
   });
   const setT=(h,mi,ap)=>{h=+h;mi=+(mi||0);if(h>23||mi>59)return false;ap=(ap||'').toLowerCase();
     if(ap==='pm'&&h<12)h+=12;else if(ap==='am'&&h===12)h=0;
-    else if(!ap&&h<=12){if(hint&&hint!=='morning'&&h<12)h+=12;else if(!hint&&h>=1&&h<=7)h+=12}
+    else if(!ap&&h<=12){if(hint&&hint!=='morning'&&h<12)h+=12;else if(!hint&&h>=1&&h<=7)h+=12;else if(!hint&&h<12)out._bare=true}
     out.time=pad(h)+':'+pad(mi)};
   if(!out.time)cut(/\s(?:at\s|@|by\s|around\s|from\s)?(\d{1,2})(?::(\d{2}))?\s?(am|pm)(?=\s)/i,(m,h,mi,ap)=>setT(h,mi,ap));
   if(!out.time)cut(/\s(?:at|@|around|by)\s?(\d{1,2}):(\d{2})(?=\s)/i,(m,h,mi)=>setT(h,mi));
@@ -150,6 +152,8 @@ function parseOne(src,ctx){
   if(!out.time&&hint&&HINT[hint])out.time=HINT[hint];
   if(allDay){out.time='';out.end='';out.dur=0}
   if(out.time&&!out.end&&out.dur)out.end=addMins(out.time,out.dur);
+  // "cook dinner at 8" said at 10am means 8pm today, not 8am tomorrow
+  if(out._bare&&out.time<'12:00'&&(/\b(?:dinner|supper|tea|drinks|evening|tonight|night|party|date|movie|film|pub|bar)\b/i.test(s)||(!out.due&&out.time<=pad(now.getHours())+':'+pad(now.getMinutes()))))out.time=addMins(out.time,720),out.end=out.end&&addMins(out.end,720);
   if(out.time&&!out.due){const[h,mi]=out.time.split(':').map(Number);const t=new Date(today.getFullYear(),today.getMonth(),today.getDate(),h,mi);out.due=ymd(t>now?today:plus(today,1))}
   out.title=cleanTitle(s);
   out.tags=[...new Set(out.tags)];
@@ -185,8 +189,31 @@ function command(c,ctx){
   }
   return null;
 }
+const VERBS='call|ring|phone|text|email|e-mail|message|msg|ping|buy|get|grab|pick|book|pay|send|order|schedule|reschedule|arrange|make|clean|wash|finish|write|read|fix|repair|cancel|renew|take|bring|meet|see|visit|go|drop|collect|sign|submit|tidy|cook|bake|prep|prepare|reply|respond|ask|tell|remind|feed|walk|mow|hoover|vacuum|do|learn|watch|listen|download|install|chase|contact|invite|thank|confirm|transfer|sell|donate|apply|register|refill|recycle|vacuum|organise|organize|research|find|start|move|put|follow|clear|empty|deliver|ship|post|print|charge|update|review|check|plan|sort|return|pack|unpack|wrap|water';
+const AND_VERB=new RegExp('\\s*,?\\s+and\\s+(?=(?:(?:i\\s+)?(?:need|have|got)\\s+to\\s+|remind\\s+me\\s+to\\s+|don\'?t\\s+forget\\s+to\\s+|remember\\s+to\\s+|also\\s+)?(?:'+VERBS+')\\b)','i');
+// "Buy milk and call the dentist tomorrow" -> two tasks. Only split where both sides look like a full task:
+// the left has 2+ words and doesn't end in a particle ("pick up and drop off"), the right has 2+ words ("buy salt and water").
+function splitAnd(c){
+  const re=new RegExp(AND_VERB.source,'gi'),cuts=[];let m;
+  while((m=re.exec(c))){if(m.index>0)cuts.push([m.index,m.index+m[0].length]);if(!m[0].length)re.lastIndex++}
+  const parts=[];let start=0;
+  cuts.forEach(([a,b],i)=>{
+    const left=c.slice(start,a).trim(),right=c.slice(b,i+1<cuts.length?cuts[i+1][0]:c.length).trim();
+    const lw=left.split(/\s+/),rw=right.split(/\s+/);
+    if(lw.length>=2&&rw.length>=2&&!/^(?:up|off|out|in|on|down|over|back|away|around)$/i.test(lw[lw.length-1])){parts.push(left);start=b}
+  });
+  parts.push(c.slice(start).trim());return parts.filter(Boolean);
+}
 function split(text){
-  return String(text||'').replace(/\b([ap])\.m\./gi,'$1m').split(/\s*(?:\n+|;|[.!?](?:\s+|$)|,?\s+(?:and\s+then|and\s+also|then\s+also|then|also|plus)\s+)\s*/i).map(x=>x.trim()).filter(Boolean);
+  return String(text||'').replace(/\b([ap])\.m\./gi,'$1m').split(/\s*(?:\n+|;|[.!?](?:\s+|$)|,?\s+(?:and\s+then|and\s+also|then\s+also|then|also|plus)\s+)\s*/i).map(x=>x.trim()).filter(Boolean).flatMap(splitAnd);
+}
+/* shopping lists: every comma and "and" is a new item, except in common pairs */
+const PAIRS=['mac and cheese','macaroni and cheese','fish and chips','salt and vinegar','sweet and sour','bread and butter','peanut butter and jelly','pb and j','half and half','cookies and cream','salt and pepper','oil and vinegar','rice and beans','chips and dip','strawberries and cream','ham and cheese','cheese and onion','pen and paper','soy and ginger','sour cream and onion'];
+const isShop=p=>!!p&&(p.kind==='shop'||(!p.kind&&/\b(?:grocer(?:y|ies)|shopping|shop|supermarket|food shop)\b/i.test(String(p.name||''))));
+function shopItems(text){
+  let s=String(text||'');
+  PAIRS.forEach((p,i)=>{s=s.replace(new RegExp('\\b'+p.replace(/ and /,'\\s+and\\s+')+'\\b','gi'),m=>m.replace(/\s+and\s+/i,' \u0001'+i+' '))});
+  return s.split(/\s*(?:,|;|\s+and\s+|\s+plus\s+|\s+&\s+|\n)\s*/i).map(x=>x.replace(/ \u0001\d+ /g,' and ').replace(/^(?:(?:we|i)\s+need\s+|need\s+|buy\s+|get\s+|grab\s+|pick\s+up\s+)/i,'').replace(/^(?:some|a few|a couple of|more|another|also|then|a|an)\s+/i,'').replace(/[.!?]+$/,'').trim()).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1));
 }
 function listSplit(c){
   const parts=c.split(/\s*,\s*/).filter(Boolean);
@@ -198,6 +225,13 @@ function parse(text,ctx){
   const out=[];
   for(const c of split(text)){
     const cmd=command(c,ctx);if(cmd){out.push(cmd);continue}
+    const probe=parseOne(c,ctx),pg=(ctx.pages||[]).find(p=>p.id===(probe.page||(!probe.newPage&&ctx.cur)));
+    if(probe.title&&(isShop(pg)||(probe.newPage&&isShop({name:probe.newPage})))){
+      // the page phrase was already taken off the title; pull items back out of the raw words
+      const raw=(stripLead(c).replace(/^\s*(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?\s*:\s*/i,'').replace(new RegExp('\\s(?:to|on|in|into|onto|for)\\s(?:my\\s|the\\s|our\\s)?(?:'+[pg&&pg.name,probe.newPage,'groceries','grocery','shopping'].filter(Boolean).map(reEsc).join('|')+')s?(?:\\s(?:list|page))?\\s*$','i'),'').replace(new RegExp('^\\s*'+(pg?reEsc(String(pg.name||'')):'@@')+'\\s*:\\s*','i'),''));
+      for(const it of shopItems(stripLead(raw)))out.push({type:'add',title:it,due:'',time:'',end:'',dur:0,pri:0,tags:[],page:probe.page||(probe.newPage?'':ctx.cur||''),newPage:probe.newPage||'',cal:false,shop:true});
+      continue;
+    }
     const group=[];
     for(const p of listSplit(c)){
       const a=parseOne(p,ctx);
@@ -207,7 +241,7 @@ function parse(text,ctx){
     if(group.length>1){const last=group[group.length-1];for(const g of group.slice(0,-1)){for(const k of ['due','time','end','page','newPage'])if(!g[k]&&last[k])g[k]=last[k];if(last.cal)g.cal=true}}
     out.push(...group);
   }
-  return out.map(a=>{delete a._d;return a});
+  return out.map(a=>{delete a._d;delete a._bare;return a});
 }
 function fmtTime(t){if(!/^\d\d:\d\d$/.test(t||''))return '';const[h,m]=t.split(':').map(Number);return new Date(2000,0,1,h,m).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
 function fmtRange(a,b){const s=fmtTime(a);if(!s)return '';const e=fmtTime(b);if(!e)return s;const sp=s.match(/\s?([AaPp]\.?[Mm]\.?)$/),ep=e.match(/\s?([AaPp]\.?[Mm]\.?)$/);return (sp&&ep&&sp[1]===ep[1]?s.slice(0,-sp[0].length):s)+'–'+e}
@@ -257,7 +291,7 @@ function ics(tasks,opt){
   L.push('END:VCALENDAR');
   return L.map(fold).join('\r\n')+'\r\n';
 }
-return{parse,describe,fmtTime,fmtRange,fmtDate,ics,ymd,addMins,minsBetween};
+return{parse,isShop,shopItems,describe,fmtTime,fmtRange,fmtDate,ics,ymd,addMins,minsBetween};
 })();
 if(typeof window!=='undefined')window.TaskNLP=TaskNLP;
 if(typeof module!=='undefined'&&module.exports)module.exports=TaskNLP;
@@ -333,14 +367,15 @@ async function addToCalendar(t,pageName){
 }
 
 function whenText(d){const f=TaskNLP.fmtDate(d);return /^(Today|Tomorrow|Yesterday)$/.test(f)?f.toLowerCase():f}
-async function handleSay(text){
+async function handleSay(text,cur){
   const data=await loadItems();const{pages,tasks}=data;
-  const ctx={pages:pageList(pages).map(p=>({id:p.id,name:String(p.name||'')})),tasks:Object.values(tasks).filter(t=>pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:t.status==='done'?'done':t.status||'todo',due:t.due||'',time:t.time||'',end:t.end||''})),dmy:!/US$/i.test(Device.locale()||'')};
+  const ctx={cur:cur&&pages[cur]?cur:'',pages:pageList(pages).map(p=>({id:p.id,name:String(p.name||''),kind:p.kind||''})),tasks:Object.values(tasks).filter(t=>pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:t.status==='done'?'done':t.status||'todo',due:t.due||'',time:t.time||'',end:t.end||''})),dmy:!/US$/i.test(Device.locale()||'')};
   const acts=TaskNLP.parse(text,ctx);
   if(!acts.length)return 'I didn’t catch a task in that.';
-  const msgs=[];
+  const msgs=[],shopAdded=[];
+  const pageMax=pid=>{const os=Object.values(tasks).filter(t=>t.page===pid).map(t=>+t.order||0);return os.length?Math.max(...os):0};
   const pageMin=pid=>{const os=Object.values(tasks).filter(t=>t.page===pid).map(t=>+t.order||0);return os.length?Math.min(...os):0};
-  async function newPage(name){const ps=pageList(pages);const id=uid('p');const p={k:'p',name,color:ps.length%8,view:'list',order:ps.length?Math.max(...ps.map(x=>+x.order||0))+1:0,created:Date.now()};await save(id,p);pages[id]=Object.assign(p,{id});return id}
+  async function newPage(name){const ps=pageList(pages);const id=uid('p');const p={k:'p',name,...(TaskNLP.isShop({name})?{kind:'shop'}:{}),color:ps.length%8,view:'list',order:ps.length?Math.max(...ps.map(x=>+x.order||0))+1:0,created:Date.now()};await save(id,p);pages[id]=Object.assign(p,{id});return id}
   async function defaultPage(){const ps=pageList(pages);const inbox=ps.find(p=>/^inbox$/i.test(p.name||''));if(inbox)return inbox.id;if(ps.length)return ps[0].id;return newPage('Inbox')}
   for(const a of acts){
     try{
@@ -349,6 +384,13 @@ async function handleSay(text){
         let pid=a.page&&pages[a.page]?a.page:'';
         if(!pid&&a.newPage){const ex=pageList(pages).find(p=>String(p.name||'').toLowerCase()===a.newPage.toLowerCase());pid=ex?ex.id:await newPage(a.newPage)}
         if(!pid)pid=await defaultPage();
+        if(a.shop||TaskNLP.isShop(pages[pid])){
+          const same=Object.values(tasks).find(t=>t.page===pid&&String(t.title||'').toLowerCase()===a.title.toLowerCase());
+          if(same&&same.status!=='done'){msgs.push(a.title+' is already on '+(pages[pid].name||'the list'));continue}
+          if(same){same.status='todo';same.doneAt=null;same.order=pageMax(pid)+1;await save(same.id,strip(same))}
+          else{const id=uid('t');const t={k:'t',page:pid,title:a.title,status:'todo',pri:0,due:'',tags:[],notes:'',subs:[],created:Date.now(),order:pageMax(pid)+1};await save(id,t);tasks[id]=Object.assign(t,{id})}
+          shopAdded.push([a.title,pid]);continue;
+        }
         const id=uid('t');const t={k:'t',page:pid,title:a.title,status:'todo',pri:a.pri||0,due:a.due||'',time:a.time||'',end:a.end||'',dur:a.dur||0,tags:a.tags||[],notes:'',subs:[],created:Date.now(),order:pageMin(pid)-1};
         await save(id,t);tasks[id]=Object.assign(t,{id});
         let m='Added '+a.title+(a.due?' for '+whenText(a.due)+(a.time?(a.end?', '+TaskNLP.fmtRange(a.time,a.end):' at '+TaskNLP.fmtTime(a.time)):''):'');
@@ -363,6 +405,7 @@ async function handleSay(text){
       else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';t.end=a.end||'';await save(t.id,strip(t));msgs.push('Moved '+t.title+' to '+(whenText(t.due)||'no date')+(t.time?(t.end?', '+TaskNLP.fmtRange(t.time,t.end):' at '+TaskNLP.fmtTime(t.time)):''))}
     }catch(e){msgs.push('Couldn’t save “'+(a.title||'that')+'”: '+e.message)}
   }
+  if(shopAdded.length){const n=shopAdded.map(x=>x[0]);msgs.unshift('Added '+(n.length>2?n.slice(0,-1).join(', ')+' and '+n[n.length-1]:n.join(' and '))+' to '+(pages[shopAdded[0][1]].name||'your list'))}
   return msgs.join('. ')+'.';
 }
 
@@ -372,7 +415,7 @@ function pickTasks(data,param){
   const open=Object.values(tasks).filter(t=>t.status!=='done'&&pages[t.page]);
   if(param){
     const pg=pageList(pages).find(p=>String(p.name||'').toLowerCase()===param.toLowerCase());
-    if(pg)return{title:pg.name||'Untitled',list:open.filter(t=>t.page===pg.id).sort((a,b)=>(+a.order||0)-(+b.order||0)),count:open.filter(t=>t.page===pg.id).length,label:'open'};
+    if(pg){const shop=TaskNLP.isShop(pg),l=open.filter(t=>t.page===pg.id).sort((a,b)=>(+a.order||0)-(+b.order||0));return{title:pg.name||'Untitled',list:l,count:l.length,label:shop?'to buy':'open',page:pg.id,shop}}
   }
   const by=(a,b)=>String(a.due).localeCompare(String(b.due))||String(a.time||'99').localeCompare(String(b.time||'99'))||(b.pri|0)-(a.pri|0);
   const due=open.filter(t=>t.due&&t.due<=today).sort(by);
@@ -396,6 +439,7 @@ function buildWidget(data,family,param,note){
     const m=w.addText(note||'Open Scriptable and run this script to sign in.');m.font=Font.systemFont(12);m.textColor=COL.mut;return w;
   }
   const pick=pickTasks(data,param);
+  w.url=runUrl({action:'tick',p:param}); // tap the widget: tick-off list (rows and the title have their own taps)
   if(family==='accessoryCircular'){
     w.addSpacer();const n=w.addText(String(pick.count));n.font=Font.boldSystemFont(22);n.centerAlignText();
     const l=w.addText(pick.label);l.font=Font.systemFont(10);l.centerAlignText();w.addSpacer();return w;
@@ -404,24 +448,25 @@ function buildWidget(data,family,param,note){
   if(family==='accessoryRectangular'){
     txt(w,pick.count+' '+pick.label+' '+(pick.title==='Today'?'today':'· '+pick.title),12,Color.white(),'bold');
     for(const t of pick.list.slice(0,2)){const r=rightLabel(t);txt(w,'○ '+t.title+(r.text&&r.text!=='Today'?' · '+r.text:''),12,Color.white())}
-    if(!pick.list.length)txt(w,'Nothing due',12,Color.white());
+    if(!pick.list.length)txt(w,pick.shop?'Nothing to buy':'Nothing due',12,Color.white());
     return w;
   }
   const rows=family==='small'?4:family==='medium'?4:family==='extraLarge'?12:11;
   const head=w.addStack();head.centerAlignContent();
+  if(family!=='small')head.url=pick.page?CONFIG.site+'#'+encodeURIComponent(pick.page):CONFIG.site;
   txt(head,pick.title,family==='small'?14:15,COL.ink,'bold');head.addSpacer();
   txt(head,pick.count?pick.count+' '+pick.label:'',12,pick.label==='due'&&pick.list.some(t=>t.due<TaskNLP.ymd(new Date()))?COL.red:COL.mut,'semi');
   if(family!=='small'){
     head.addSpacer(10);
-    const add=head.addStack();add.url=addUrl();add.size=new Size(28,28);add.cornerRadius=14;add.backgroundColor=COL.acc;add.centerAlignContent();
+    const add=head.addStack();add.url=addUrl(pick.page);add.size=new Size(28,28);add.cornerRadius=14;add.backgroundColor=COL.acc;add.centerAlignContent();
     const pi=add.addImage(SFSymbol.named('plus').image);pi.imageSize=new Size(13,13);pi.tintColor=new Color('#10131f');
   }
   w.addSpacer(family==='small'?6:8);
   const list=pick.list.slice(0,rows);
-  if(!list.length){const e=w.addText(pick.title==='Today'?'Nothing due. Enjoy the day.':'Nothing on this page.');e.font=Font.systemFont(13);e.textColor=COL.mut}
+  if(!list.length){const e=w.addText(pick.title==='Today'?'Nothing due. Enjoy the day.':pick.shop?'Nothing to buy.':'Nothing on this page.');e.font=Font.systemFont(13);e.textColor=COL.mut}
   for(const t of list){
     const row=w.addStack();row.centerAlignContent();row.spacing=7;
-    if(family!=='small')row.url=CONFIG.site+'?task='+encodeURIComponent(t.id);
+    if(family!=='small')row.url=runUrl({action:'done',id:t.id,p:param});
     const sym=SFSymbol.named(t.pri>=3?'exclamationmark.circle':'circle');const im=row.addImage(sym.image);im.imageSize=new Size(13,13);im.tintColor=new Color(PRIC[t.pri|0]||PRIC[0]);
     txt(row,t.title,family==='small'?12:13,COL.ink);
     if(family!=='small'){row.addSpacer();const r=rightLabel(t);if(r.text)txt(row,r.text,11,r.color,'semi')}
@@ -460,22 +505,60 @@ async function selfUpdate(force){
     return m[1];
   }catch(e){return false}
 }
-function addUrl(){let n='Tasks';try{n=Script.name()||n}catch(e){}return 'scriptable:///run/'+encodeURIComponent(n)+'?action=add'}
+function runUrl(q){let n='Tasks';try{n=Script.name()||n}catch(e){}return 'scriptable:///run/'+encodeURIComponent(n)+'?'+Object.keys(q).filter(k=>q[k]).map(k=>k+'='+encodeURIComponent(q[k])).join('&')}
+function addUrl(pid){return runUrl({action:'add',page:pid||''})}
 function closeApp(){try{if(typeof App!=='undefined'&&App.close)App.close()}catch(e){}}
-async function quickAdd(){
+async function quickAdd(pid){
   if(!getSession()&&!(await signIn())){closeApp();return}
-  const a=new Alert();a.title='New task';a.message='Write it naturally, e.g. “Call mom tomorrow at 3pm” or “Milk to groceries”. You can also use the keyboard’s microphone.';
-  a.addTextField('What needs doing?');a.addAction('Add');a.addAction('Speak instead');a.addCancelAction('Cancel');
+  let pg=null;if(pid){const c=loadCache();pg=c&&c.pages&&c.pages[pid]||null}
+  const shop=pg&&TaskNLP.isShop(pg);
+  const a=new Alert();a.title=pg?'Add to '+(pg.name||'list'):'New task';
+  a.message=shop?'Add one or several: “milk, eggs and bread”. You can also use the keyboard’s microphone.':'Write it naturally, e.g. “Call mom tomorrow at 3pm and buy milk”. You can also use the keyboard’s microphone.';
+  a.addTextField(shop?'What do you need?':'What needs doing?');a.addAction('Add');a.addAction('Speak instead');a.addCancelAction('Cancel');
   const i=await a.present();let text='';
   if(i===0)text=a.textFieldValue(0);else if(i===1){try{text=await Dictation.start()}catch(e){text=''}}
-  if(text&&text.trim()){let msg;try{msg=await handleSay(text)}catch(e){msg=e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message}await say(msg)}
+  if(text&&text.trim()){let msg;try{msg=await handleSay(text,pid)}catch(e){msg=e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message}await say(msg)}
   await selfUpdate(false);
+  closeApp();
+}
+/* tap a task on the widget: tick it off, then show the list so more can be ticked (or undone) */
+async function tickSheet(param,firstId){
+  if(!getSession()&&!(await signIn())){closeApp();return}
+  let data;try{data=await loadItems()}catch(e){await say(e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message);closeApp();return}
+  const{tasks}=data,pick=pickTasks(data,param),list=pick.list.slice(0,60),pending=[];let note='',addAfter=false;
+  const tbl=new UITable();tbl.showSeparators=true;
+  async function toggle(t){const done=t.status!=='done';t.status=done?'done':'todo';t.doneAt=done?Date.now():null;
+    note=(done?(pick.shop?'Got ':'Ticked off ')+t.title+'. Tap again to undo.':'Put back '+t.title+'.');
+    try{await save(t.id,strip(t))}catch(e){t.status=done?'todo':'done';t.doneAt=null;note='Couldn’t save '+t.title+': '+e.message}draw()}
+  function draw(){
+    tbl.removeAllRows();
+    const h=new UITableRow();h.isHeader=true;h.height=64;
+    const hc=h.addText(pick.title,note||(pick.shop?'Tap items as they go in the basket.':'Tap a task to tick it off.'));hc.titleFont=Font.boldSystemFont(22);hc.subtitleFont=Font.systemFont(13);hc.subtitleColor=Color.gray();tbl.addRow(h);
+    if(!list.length){const r=new UITableRow();r.addText(pick.shop?'Nothing to buy.':'Nothing due.').titleColor=Color.gray();tbl.addRow(r)}
+    for(const t of list){
+      const r=new UITableRow();r.height=54;r.dismissOnSelect=false;const done=t.status==='done';
+      const ic=r.addText(done?'✓':'○');ic.widthWeight=10;ic.titleFont=Font.boldSystemFont(22);ic.titleColor=done?Color.green():new Color(PRIC[t.pri|0]||PRIC[0]);
+      const sub=done?(pick.shop?'In the basket':'Done'):rightLabel(t).text;
+      const tc=r.addText(t.title,sub||null);tc.widthWeight=90;tc.titleFont=Font.systemFont(17);if(done)tc.titleColor=Color.gray();if(sub)tc.subtitleColor=done?Color.green():Color.gray();
+      r.onSelect=()=>{pending.push(toggle(t));draw();tbl.reload()};
+      tbl.addRow(r);
+    }
+    const ad=new UITableRow();ad.height=50;ad.dismissOnSelect=true;const ac=ad.addText(pick.shop?'＋  Add items':'＋  Add a task');ac.titleColor=new Color('#7c9cff');ad.onSelect=()=>{addAfter=true};tbl.addRow(ad);
+    tbl.reload();
+  }
+  if(firstId&&tasks[firstId]){const t=tasks[firstId];if(!list.some(x=>x.id===t.id))list.unshift(t);if(t.status!=='done')pending.push(toggle(t))}
+  draw();
+  await tbl.present(false);
+  await Promise.all(pending);
+  if(addAfter){await quickAdd(pick.page);return}
   closeApp();
 }
 async function main(){
   if(/PASTE|__SUPABASE/.test(CONFIG.url+CONFIG.key)){await say('This script is missing your Supabase details. Copy it again from Settings in the Tasks app.');return}
   const input=(args.shortcutParameter&&String(args.shortcutParameter))||(args.plainTexts&&args.plainTexts[0])||(args.queryParameters&&args.queryParameters.say)||'';
-  if(!config.runsInWidget&&args.queryParameters&&args.queryParameters.action==='add'){await quickAdd();return}
+  const qp=args.queryParameters||{};
+  if(!config.runsInWidget&&qp.action==='add'){await quickAdd(qp.page||'');return}
+  if(!config.runsInWidget&&(qp.action==='done'||qp.action==='tick')){await tickSheet(qp.p||'',qp.action==='done'?qp.id:'');await selfUpdate(false);return}
   if(config.runsInWidget){
     await selfUpdate(false);
     const{data,note}=await widgetData();

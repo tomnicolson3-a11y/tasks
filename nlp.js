@@ -72,7 +72,9 @@ function parseOne(src,ctx){
     }
     if(out.page)break;
   }
-  if(!out.page)cut(/\s(?:to|on|in|into|onto)\s(?:my|the|our)\s([a-z][\w' -]{0,28}?)\s(?:list|page)(?=\s)/i,(m,n)=>{out.newPage=n.trim().replace(/\b\w/g,c=>c.toUpperCase())});
+  if(!out.page)cut(/\s(?:to|on|in|into|onto)\s(?:my\s|the\s|our\s)?(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?(?=\s)/i,()=>{out.newPage='Groceries'});
+  if(!out.page&&!out.newPage)cut(/^\s(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?\s*:\s*/i,()=>{out.newPage='Groceries'});
+  if(!out.page&&!out.newPage)cut(/\s(?:to|on|in|into|onto)\s(?:my|the|our)\s([a-z][\w' -]{0,28}?)\s(?:list|page)(?=\s)/i,(m,n)=>{out.newPage=n.trim().replace(/\b\w/g,c=>c.toUpperCase())});
   // priority
   cut(/\s!(urgent|high|medium|med|low|[1-4])(?=\s)/gi,(m,p)=>{out.pri=PRIW[p.toLowerCase()]||0});
   cut(/\s(?:(?:with|at|as|is|make\sit|it's|its)\s)?(?:a\s)?(urgent|top|highest|high|medium|normal|low|lowest)[\s-]priority(?=\s)/gi,(m,p)=>{out.pri=PRIW[p.toLowerCase()]});
@@ -133,7 +135,7 @@ function parseOne(src,ctx){
   });
   const setT=(h,mi,ap)=>{h=+h;mi=+(mi||0);if(h>23||mi>59)return false;ap=(ap||'').toLowerCase();
     if(ap==='pm'&&h<12)h+=12;else if(ap==='am'&&h===12)h=0;
-    else if(!ap&&h<=12){if(hint&&hint!=='morning'&&h<12)h+=12;else if(!hint&&h>=1&&h<=7)h+=12}
+    else if(!ap&&h<=12){if(hint&&hint!=='morning'&&h<12)h+=12;else if(!hint&&h>=1&&h<=7)h+=12;else if(!hint&&h<12)out._bare=true}
     out.time=pad(h)+':'+pad(mi)};
   if(!out.time)cut(/\s(?:at\s|@|by\s|around\s|from\s)?(\d{1,2})(?::(\d{2}))?\s?(am|pm)(?=\s)/i,(m,h,mi,ap)=>setT(h,mi,ap));
   if(!out.time)cut(/\s(?:at|@|around|by)\s?(\d{1,2}):(\d{2})(?=\s)/i,(m,h,mi)=>setT(h,mi));
@@ -143,6 +145,8 @@ function parseOne(src,ctx){
   if(!out.time&&hint&&HINT[hint])out.time=HINT[hint];
   if(allDay){out.time='';out.end='';out.dur=0}
   if(out.time&&!out.end&&out.dur)out.end=addMins(out.time,out.dur);
+  // "cook dinner at 8" said at 10am means 8pm today, not 8am tomorrow
+  if(out._bare&&out.time<'12:00'&&(/\b(?:dinner|supper|tea|drinks|evening|tonight|night|party|date|movie|film|pub|bar)\b/i.test(s)||(!out.due&&out.time<=pad(now.getHours())+':'+pad(now.getMinutes()))))out.time=addMins(out.time,720),out.end=out.end&&addMins(out.end,720);
   if(out.time&&!out.due){const[h,mi]=out.time.split(':').map(Number);const t=new Date(today.getFullYear(),today.getMonth(),today.getDate(),h,mi);out.due=ymd(t>now?today:plus(today,1))}
   out.title=cleanTitle(s);
   out.tags=[...new Set(out.tags)];
@@ -178,8 +182,31 @@ function command(c,ctx){
   }
   return null;
 }
+const VERBS='call|ring|phone|text|email|e-mail|message|msg|ping|buy|get|grab|pick|book|pay|send|order|schedule|reschedule|arrange|make|clean|wash|finish|write|read|fix|repair|cancel|renew|take|bring|meet|see|visit|go|drop|collect|sign|submit|tidy|cook|bake|prep|prepare|reply|respond|ask|tell|remind|feed|walk|mow|hoover|vacuum|do|learn|watch|listen|download|install|chase|contact|invite|thank|confirm|transfer|sell|donate|apply|register|refill|recycle|vacuum|organise|organize|research|find|start|move|put|follow|clear|empty|deliver|ship|post|print|charge|update|review|check|plan|sort|return|pack|unpack|wrap|water';
+const AND_VERB=new RegExp('\\s*,?\\s+and\\s+(?=(?:(?:i\\s+)?(?:need|have|got)\\s+to\\s+|remind\\s+me\\s+to\\s+|don\'?t\\s+forget\\s+to\\s+|remember\\s+to\\s+|also\\s+)?(?:'+VERBS+')\\b)','i');
+// "Buy milk and call the dentist tomorrow" -> two tasks. Only split where both sides look like a full task:
+// the left has 2+ words and doesn't end in a particle ("pick up and drop off"), the right has 2+ words ("buy salt and water").
+function splitAnd(c){
+  const re=new RegExp(AND_VERB.source,'gi'),cuts=[];let m;
+  while((m=re.exec(c))){if(m.index>0)cuts.push([m.index,m.index+m[0].length]);if(!m[0].length)re.lastIndex++}
+  const parts=[];let start=0;
+  cuts.forEach(([a,b],i)=>{
+    const left=c.slice(start,a).trim(),right=c.slice(b,i+1<cuts.length?cuts[i+1][0]:c.length).trim();
+    const lw=left.split(/\s+/),rw=right.split(/\s+/);
+    if(lw.length>=2&&rw.length>=2&&!/^(?:up|off|out|in|on|down|over|back|away|around)$/i.test(lw[lw.length-1])){parts.push(left);start=b}
+  });
+  parts.push(c.slice(start).trim());return parts.filter(Boolean);
+}
 function split(text){
-  return String(text||'').replace(/\b([ap])\.m\./gi,'$1m').split(/\s*(?:\n+|;|[.!?](?:\s+|$)|,?\s+(?:and\s+then|and\s+also|then\s+also|then|also|plus)\s+)\s*/i).map(x=>x.trim()).filter(Boolean);
+  return String(text||'').replace(/\b([ap])\.m\./gi,'$1m').split(/\s*(?:\n+|;|[.!?](?:\s+|$)|,?\s+(?:and\s+then|and\s+also|then\s+also|then|also|plus)\s+)\s*/i).map(x=>x.trim()).filter(Boolean).flatMap(splitAnd);
+}
+/* shopping lists: every comma and "and" is a new item, except in common pairs */
+const PAIRS=['mac and cheese','macaroni and cheese','fish and chips','salt and vinegar','sweet and sour','bread and butter','peanut butter and jelly','pb and j','half and half','cookies and cream','salt and pepper','oil and vinegar','rice and beans','chips and dip','strawberries and cream','ham and cheese','cheese and onion','pen and paper','soy and ginger','sour cream and onion'];
+const isShop=p=>!!p&&(p.kind==='shop'||(!p.kind&&/\b(?:grocer(?:y|ies)|shopping|shop|supermarket|food shop)\b/i.test(String(p.name||''))));
+function shopItems(text){
+  let s=String(text||'');
+  PAIRS.forEach((p,i)=>{s=s.replace(new RegExp('\\b'+p.replace(/ and /,'\\s+and\\s+')+'\\b','gi'),m=>m.replace(/\s+and\s+/i,' \u0001'+i+' '))});
+  return s.split(/\s*(?:,|;|\s+and\s+|\s+plus\s+|\s+&\s+|\n)\s*/i).map(x=>x.replace(/ \u0001\d+ /g,' and ').replace(/^(?:(?:we|i)\s+need\s+|need\s+|buy\s+|get\s+|grab\s+|pick\s+up\s+)/i,'').replace(/^(?:some|a few|a couple of|more|another|also|then|a|an)\s+/i,'').replace(/[.!?]+$/,'').trim()).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1));
 }
 function listSplit(c){
   const parts=c.split(/\s*,\s*/).filter(Boolean);
@@ -191,6 +218,13 @@ function parse(text,ctx){
   const out=[];
   for(const c of split(text)){
     const cmd=command(c,ctx);if(cmd){out.push(cmd);continue}
+    const probe=parseOne(c,ctx),pg=(ctx.pages||[]).find(p=>p.id===(probe.page||(!probe.newPage&&ctx.cur)));
+    if(probe.title&&(isShop(pg)||(probe.newPage&&isShop({name:probe.newPage})))){
+      // the page phrase was already taken off the title; pull items back out of the raw words
+      const raw=(stripLead(c).replace(/^\s*(?:grocer(?:y|ies)|shopping)(?:\s(?:list|page))?\s*:\s*/i,'').replace(new RegExp('\\s(?:to|on|in|into|onto|for)\\s(?:my\\s|the\\s|our\\s)?(?:'+[pg&&pg.name,probe.newPage,'groceries','grocery','shopping'].filter(Boolean).map(reEsc).join('|')+')s?(?:\\s(?:list|page))?\\s*$','i'),'').replace(new RegExp('^\\s*'+(pg?reEsc(String(pg.name||'')):'@@')+'\\s*:\\s*','i'),''));
+      for(const it of shopItems(stripLead(raw)))out.push({type:'add',title:it,due:'',time:'',end:'',dur:0,pri:0,tags:[],page:probe.page||(probe.newPage?'':ctx.cur||''),newPage:probe.newPage||'',cal:false,shop:true});
+      continue;
+    }
     const group=[];
     for(const p of listSplit(c)){
       const a=parseOne(p,ctx);
@@ -200,7 +234,7 @@ function parse(text,ctx){
     if(group.length>1){const last=group[group.length-1];for(const g of group.slice(0,-1)){for(const k of ['due','time','end','page','newPage'])if(!g[k]&&last[k])g[k]=last[k];if(last.cal)g.cal=true}}
     out.push(...group);
   }
-  return out.map(a=>{delete a._d;return a});
+  return out.map(a=>{delete a._d;delete a._bare;return a});
 }
 function fmtTime(t){if(!/^\d\d:\d\d$/.test(t||''))return '';const[h,m]=t.split(':').map(Number);return new Date(2000,0,1,h,m).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
 function fmtRange(a,b){const s=fmtTime(a);if(!s)return '';const e=fmtTime(b);if(!e)return s;const sp=s.match(/\s?([AaPp]\.?[Mm]\.?)$/),ep=e.match(/\s?([AaPp]\.?[Mm]\.?)$/);return (sp&&ep&&sp[1]===ep[1]?s.slice(0,-sp[0].length):s)+'–'+e}
@@ -250,7 +284,7 @@ function ics(tasks,opt){
   L.push('END:VCALENDAR');
   return L.map(fold).join('\r\n')+'\r\n';
 }
-return{parse,describe,fmtTime,fmtRange,fmtDate,ics,ymd,addMins,minsBetween};
+return{parse,isShop,shopItems,describe,fmtTime,fmtRange,fmtDate,ics,ymd,addMins,minsBetween};
 })();
 if(typeof window!=='undefined')window.TaskNLP=TaskNLP;
 if(typeof module!=='undefined'&&module.exports)module.exports=TaskNLP;

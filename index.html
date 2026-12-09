@@ -109,6 +109,15 @@ select{background:var(--card);border:1px solid var(--line);border-radius:9px;pad
 .pg{color:var(--mut)}.pg i{width:9px;height:9px;border-radius:3px;background:var(--c)}
 .stat-doing{color:var(--acc)}
 details.donebox{margin-top:18px}
+.shopTop{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 14px}
+.shopTop b{width:100%;font-size:12px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.again{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--mut);background:transparent;min-height:34px}
+.again:hover{background:var(--hover);color:var(--ink)}
+.again::before{content:'+ ';color:var(--acc,#7c9cff)}
+.basketbar{display:flex;justify-content:space-between;align-items:center;margin-top:18px}
+.basketbar .lnk{background:none;border:0;color:var(--mut);font-size:13px;text-decoration:underline;min-height:34px}
+.shop .row .meta{display:none}
+.shop .row{padding-top:11px;padding-bottom:11px}
 details.donebox summary{cursor:pointer;color:var(--mut);font-weight:600;font-size:13px;padding:8px 0;list-style:none;display:flex;gap:6px;align-items:center}
 details.donebox summary::-webkit-details-marker{display:none}
 details.donebox summary .ico{transition:transform .15s;width:14px;height:14px}
@@ -273,7 +282,7 @@ body.gated{overflow:hidden}
         <button data-view="board"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>Board</button>
       </div>
       <div class="more" id="more"><button id="moreBtn" aria-label="Page options"><svg class="ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
-        <div id="moreMenu" hidden><button id="clearDone">Clear completed tasks</button><button id="delPage">Delete page</button></div></div>
+        <div id="moreMenu" hidden><button id="shopMode">Turn into shopping list</button><button id="clearDone">Clear completed tasks</button><button id="delPage">Delete page</button></div></div>
     </div>
     <p class="sub" id="subline"></p>
     <div id="bar">
@@ -511,7 +520,7 @@ function newTask(pid,o={}){
 }
 function newPage(name){
   const id=uid('p');const ps=pageList();
-  S.pages[id]={id,k:'p',name:name||'',color:ps.length%COLORS.length,view:'list',order:ps.length?Math.max(...ps.map(p=>+p.order||0))+1:0,created:Date.now()};
+  S.pages[id]={id,k:'p',name:name||'',...(TaskNLP.isShop({name})?{kind:'shop'}:{}),color:ps.length%COLORS.length,view:'list',order:ps.length?Math.max(...ps.map(p=>+p.order||0))+1:0,created:Date.now()};
   put(id);return id;
 }
 function matches(t){
@@ -532,6 +541,7 @@ function sorted(list){
   return list.slice().sort(by[S.sort]||o);
 }
 const isSmart=c=>c==='upcoming'||c==='all';
+const shopPg=id=>TaskNLP.isShop(S.pages[id]);
 
 /* ---------- rendering ---------- */
 function meta(t,showPage){
@@ -553,7 +563,7 @@ function renderSide(){
   const today=ymd(new Date());
   $('#pages').innerHTML=pageList().map(p=>{const n=tasksOf(p.id).filter(t=>st(t)!=='done').length;
     return `<a class="nav ${S.cur===p.id?'on':''}" href="#${esc(p.id)}"><span class="ic" style="--c:${pcol(p)}">${esc(initial(p.name))}</span><span class="nm">${esc(p.name||'Untitled')}</span><span class="ct">${n||''}</span></a>`}).join('')||(S.loaded?'<p class="nav" style="font-size:13px;color:var(--dim)">No pages yet</p>':'');
-  const open=Object.values(S.tasks).filter(t=>st(t)!=='done'&&S.pages[t.page]);
+  const open=Object.values(S.tasks).filter(t=>st(t)!=='done'&&S.pages[t.page]&&!shopPg(t.page));
   const due=open.filter(t=>validDate(t.due)&&t.due<=today),over=due.some(t=>t.due<today);
   $('#ctUp').textContent=due.length||'';$('#ctUp').className='ct'+(over?' hot':'');
   $('#ctAll').textContent=open.length||'';
@@ -567,27 +577,31 @@ function renderMain(){
     return;
   }
   work.hidden=false;
-  const view=smart?'list':(p.view==='board'?'board':'list');
+  const view=smart||shopPg(cur)?'list':(p.view==='board'?'board':'list');
   const ttl=$('#title');const name=smart?(cur==='upcoming'?'Upcoming':'All tasks'):String(p.name||'');
   if(smart||document.activeElement!==ttl)ttl.value=name;
   ttl.readOnly=smart;
   $('#crumb').textContent=name||'Untitled';
   const ic=$('#pIcon');ic.hidden=smart;if(p){ic.style.setProperty('--c',pcol(p));ic.textContent=initial(p.name)}
-  $('#tabs').hidden=smart;$('#more').hidden=smart;$('#sort').hidden=smart;
+  const shop=!smart&&shopPg(cur);document.body.classList.toggle('shopping',shop);
+  $('#tabs').hidden=smart||shop;$('#more').hidden=smart;$('#sort').hidden=smart||shop;$('#filter').hidden=shop;
+  $('#shopMode').textContent=shop?'Turn back into a task list':'Turn into shopping list';
+  $('#qa').placeholder=shop?'Add items: milk, eggs and bread…':'Add a task, or say what to do…';
+  $('#hint').innerHTML=shop?'Add several at once: <b>milk, eggs and bread</b> · <b>2 pints of oat milk</b>. Tick items as they go in the basket.':HINT0;
   for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('on',b.dataset.view===view);
   $('#q').value!==S.q&&document.activeElement!==$('#q')&&($('#q').value=S.q);
   $('#filter').value=S.filter;$('#sort').value=S.sort;
   const today=ymd(new Date());
   if(smart){
-    const open=Object.values(S.tasks).filter(t=>st(t)!=='done'&&S.pages[t.page]&&matches(t));
+    const open=Object.values(S.tasks).filter(t=>st(t)!=='done'&&S.pages[t.page]&&!(cur==='all'&&shopPg(t.page))&&matches(t));
     let groups=[];
     if(cur==='upcoming'){
       const w=addDays(7),list=open.filter(t=>validDate(t.due)).sort((a,b)=>a.due.localeCompare(b.due)||String(a.time||'99').localeCompare(String(b.time||'99'))||(b.pri|0)-(a.pri|0));
       groups=[['Overdue',list.filter(t=>t.due<today),'red'],['Today',list.filter(t=>t.due===today)],['Tomorrow',list.filter(t=>t.due===addDays(1))],['Next 7 days',list.filter(t=>t.due>addDays(1)&&t.due<=w)],['Later',list.filter(t=>t.due>w)]];
       $('#subline').textContent=list.length?`${list.length} task${list.length>1?'s':''} with a due date`:'';
     }else{
-      groups=pageList().map(pg=>[pg.name||'Untitled',sorted(open.filter(t=>t.page===pg.id))]);
-      $('#subline').textContent=`${open.length} open task${open.length===1?'':'s'} across ${pageList().length} page${pageList().length===1?'':'s'}`;
+      const tp=pageList().filter(pg=>!shopPg(pg.id));groups=tp.map(pg=>[pg.name||'Untitled',sorted(open.filter(t=>t.page===pg.id))]);
+      $('#subline').textContent=`${open.length} open task${open.length===1?'':'s'} across ${tp.length} page${tp.length===1?'':'s'}`;
     }
     groups=groups.filter(g=>g[1].length);
     v.innerHTML=groups.length?groups.map(([n,l,c])=>`<div class="group ${c||''}">${esc(n)}<span>${l.length}</span></div><div class="list">${l.map(t=>row(t,true)).join('')}</div>`).join(''):`<div class="empty"><b>${S.q||S.filter?'No matching tasks':cur==='upcoming'?'Nothing due':'All clear'}</b>${S.q||S.filter?'Try a different search or filter.':cur==='upcoming'?'Tasks with a due date will show up here, soonest first.':'Open tasks from every page will show up here.'}</div>`;
@@ -595,6 +609,16 @@ function renderMain(){
   }
   const all=tasksOf(cur),shown=sorted(all.filter(matches)),nOpen=all.filter(t=>st(t)!=='done').length,nDone=all.length-nOpen;
   $('#subline').textContent=all.length?`${nOpen} open · ${nDone} done`:'';
+  if(shopPg(cur)){
+    const need=all.filter(t=>st(t)!=='done'&&matches(t)).sort((a,b)=>(+a.order||0)-(+b.order||0)),got=all.filter(t=>st(t)==='done'&&matches(t)).sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
+    $('#subline').textContent=all.length?`${need.length} to buy`+(got.length?` · ${got.length} in the basket`:''):'';
+    const onList=new Set(all.filter(t=>st(t)!=='done').map(t=>String(t.title||'').toLowerCase()));
+    const again=(Array.isArray(p.recent)?p.recent:[]).filter(n=>!onList.has(String(n).toLowerCase())).slice(0,12);
+    v.innerHTML=`<div class="shop">${again.length&&!S.q?`<div class="shopTop"><b>Buy again</b>${again.map(n=>`<button class="again" data-again="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}`
+      +(need.length?`<div class="list" ${!S.q?'data-drop="list"':''}>${need.map(t=>row(t)).join('')}</div>`:`<div class="empty"><b>${S.q?'No matching items':got.length?'Got everything':'Your list is empty'}</b>${S.q?'Try a different search.':got.length?'Clear the basket when you’re done shopping.':'Type or say items above, like “milk, eggs and bread”.'}</div>`)
+      +(got.length?`<div class="basketbar"><span class="group" style="margin:0">In the basket<span>${got.length}</span></span><button class="lnk" data-clearbasket>Clear basket</button></div><div class="list">${got.map(t=>row(t)).join('')}</div>`:'')+`</div>`;
+    return;
+  }
   if(view==='board'){
     v.innerHTML=`<div class="board">${Object.keys(STAT).map(s=>{const l=shown.filter(t=>st(t)===s);return `<section class="col"><h3><i class="dot ${s}"></i>${STAT[s]}<span>${l.length}</span></h3><div class="cards" data-drop="${s}">${l.map(card).join('')}</div><button class="addc" data-add="${s}">${svg(I.plus)}New</button></section>`}).join('')}</div>`;
     return;
@@ -659,19 +683,28 @@ $('#delPage').onclick=async e=>{
   $('#moreMenu').hidden=true;for(const t of ts){delete S.tasks[t.id];put(t.id)}delete S.pages[p.id];put(p.id);S.cur=null;S.open=null;
   const nx=pageList()[0];if(nx)location.hash=nx.id;render();toast('Page deleted');
 };
-$('#clearDone').onclick=()=>{const ts=tasksOf(S.cur).filter(t=>st(t)==='done');$('#moreMenu').hidden=true;if(!ts.length){toast('No completed tasks to clear');return}
+function clearBasket(){
+  const p=S.pages[S.cur];if(!p)return;const ts=tasksOf(S.cur).filter(t=>st(t)==='done');if(!ts.length)return;
+  const prev=Array.isArray(p.recent)?p.recent.slice():[],names=ts.map(t=>String(t.title||'').trim()).filter(Boolean);
+  const seen=new Set();p.recent=names.concat(prev).filter(n=>{const k=n.toLowerCase();if(seen.has(k))return false;seen.add(k);return true}).slice(0,30);put(p.id);
+  for(const t of ts){delete S.tasks[t.id];put(t.id)}render();
+  toast(`Cleared ${ts.length} item${ts.length>1?'s':''}`,()=>{for(const t of ts){S.tasks[t.id]=t;put(t.id)}p.recent=prev;put(p.id);render()});
+}
+$('#shopMode').onclick=()=>{const p=S.pages[S.cur];$('#moreMenu').hidden=true;if(!p)return;const on=!shopPg(p.id);p.kind=on?'shop':'tasks';if(on)p.view='list';put(p.id);render();toast(on?'This page is now a shopping list':'This page is a task list again')};
+$('#clearDone').onclick=()=>{if(shopPg(S.cur)){$('#moreMenu').hidden=true;clearBasket();return}const ts=tasksOf(S.cur).filter(t=>st(t)==='done');$('#moreMenu').hidden=true;if(!ts.length){toast('No completed tasks to clear');return}
   for(const t of ts){delete S.tasks[t.id];put(t.id)}render();toast(`Cleared ${ts.length} task${ts.length>1?'s':''}`,()=>{for(const t of ts){S.tasks[t.id]=t;put(t.id)}render()})};
 $('#q').addEventListener('input',e=>{S.q=e.target.value;renderMain()});
 $('#filter').onchange=e=>{S.filter=e.target.value;renderMain()};
 $('#sort').onchange=e=>{S.sort=e.target.value;saveUi();renderMain()};
 /* ---------- natural language and voice ---------- */
+const HINT0=$('#hint').innerHTML;
 const siteUrl=()=>location.origin+location.pathname;
-function nlpCtx(){return{pages:pageList().map(p=>({id:p.id,name:String(p.name||'')})),tasks:Object.values(S.tasks).filter(t=>S.pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:st(t),due:validDate(t.due),time:t.time||'',end:t.end||''})),dmy:!/^en-US/i.test(navigator.language||'en-US')}}
+function nlpCtx(){return{cur:S.pages[S.cur]?S.cur:'',pages:pageList().map(p=>({id:p.id,name:String(p.name||''),kind:p.kind||''})),tasks:Object.values(S.tasks).filter(t=>S.pages[t.page]).map(t=>({id:t.id,title:String(t.title||''),status:st(t),due:validDate(t.due),time:t.time||'',end:t.end||''})),dmy:!/^en-US/i.test(navigator.language||'en-US')}}
 function defaultPage(){if(S.pages[S.cur])return S.cur;const ps=pageList();return ps.length?ps[0].id:newPage('Inbox')}
 function runSay(text){
   text=String(text||'').trim();if(!text||!me)return 0;
   const acts=TaskNLP.parse(text,nlpCtx());if(!acts.length)return 0;
-  const before={},msgs=[];let calTask=null;
+  const before={},msgs=[],shopAdded=[];let calTask=null;
   const snap=id=>{if(!(id in before))before[id]=S.tasks[id]?{...S.tasks[id]}:S.pages[id]?{...S.pages[id]}:null};
   const fresh=id=>{if(!(id in before))before[id]=null};
   for(const a of acts){
@@ -680,6 +713,12 @@ function runSay(text){
       let pid=a.page&&S.pages[a.page]?a.page:'';
       if(!pid&&a.newPage){const ex=pageList().find(p=>String(p.name||'').toLowerCase()===a.newPage.toLowerCase());if(ex)pid=ex.id;else{pid=newPage(a.newPage);fresh(pid)}}
       if(!pid){const had=pageList().length;pid=defaultPage();if(!had)fresh(pid)}
+      if(a.shop||shopPg(pid)){
+        const same=tasksOf(pid).find(t=>String(t.title||'').toLowerCase()===a.title.toLowerCase());
+        if(same&&st(same)!=='done'){msgs.push(a.title+' is already on '+(S.pages[pid].name||'the list'));continue}
+        if(same){snap(same.id);same.status='todo';same.doneAt=null;same.order=minMax(pid)[1]+1;put(same.id);shopAdded.push([a.title,pid]);continue}
+        const id=newTask(pid,{bottom:true,data:{title:a.title}});fresh(id);shopAdded.push([a.title,pid]);continue;
+      }
       const id=newTask(pid,{data:{title:a.title,due:a.due,time:a.time,end:a.end||'',dur:a.dur||0,pri:a.pri,tags:a.tags}});fresh(id);
       if(a.cal)calTask=id;
       msgs.push('Added “'+a.title+'”'+(a.due?' for '+TaskNLP.fmtDate(a.due)+(a.time?' '+TaskNLP.fmtRange(a.time,a.end):''):'')+(pid!==S.cur?' to '+(S.pages[pid].name||'Untitled'):''));
@@ -692,6 +731,7 @@ function runSay(text){
     else if(a.type==='move'&&S.pages[a.page]){t.page=a.page;t.order=minMax(a.page)[0]-1;put(a.id);msgs.push('Moved “'+t.title+'” to '+(S.pages[a.page].name||'Untitled'))}
     else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';t.end=a.end||'';put(a.id);msgs.push('Moved “'+t.title+'” to '+(TaskNLP.fmtDate(t.due)||'no date')+(t.time?' '+TaskNLP.fmtRange(t.time,t.end):''))}
   }
+  if(shopAdded.length){const pid=shopAdded[0][1],names=shopAdded.map(x=>x[0]);msgs.unshift('Added '+(names.length>2?names.slice(0,-1).join(', ')+' and '+names[names.length-1]:names.join(' and '))+(pid!==S.cur?' to '+(S.pages[pid].name||'your list'):''))}
   render();
   const ids=Object.keys(before);
   toast(msgs.length>1?msgs.length+' changes: '+msgs.join(' · '):(msgs[0]||'Nothing to do'),ids.length?()=>{for(const id of ids){const v=before[id];if(v===null){delete S.tasks[id];delete S.pages[id]}else if(v.k==='p')S.pages[id]=v;else S.tasks[id]=v;put(id)}render()}:null);
@@ -781,6 +821,8 @@ $('#view').addEventListener('toggle',e=>{if(e.target.matches('details.donebox'))
 $('#view').addEventListener('click',e=>{
   if(Date.now()-justDragged<350)return;
   const np=e.target.closest('[data-np]');if(np){go(newPage(np.dataset.np));return}
+  const ag=e.target.closest('[data-again]');if(ag){runSay(ag.dataset.again);return}
+  if(e.target.closest('[data-clearbasket]')){clearBasket();return}
   const add=e.target.closest('[data-add]');if(add){const id=newTask(S.cur,{bottom:true,data:{status:add.dataset.add}});openTask(id,true);return}
   const item=e.target.closest('[data-id]');if(!item)return;const id=item.dataset.id;
   if(e.target.closest('[data-chk]')){setStatus(id,st(S.tasks[id]||{})==='done'?'todo':'done');return}
