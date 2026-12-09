@@ -367,7 +367,7 @@ const PKEY='tasks-pending-v1',CKEY='tasks-cache-v1';
 let sb=null,me=null,active=0,failed=false,retryT=null;const dirty=new Set(),Q={},timers={},waiting=[];
 let pending=new Set();try{pending=new Set(JSON.parse(localStorage.getItem(PKEY)||'[]'))}catch(e){}
 const savePending=()=>{try{localStorage.setItem(PKEY,JSON.stringify([...pending]))}catch(e){}};
-let cacheT;function saveCache(){clearTimeout(cacheT);cacheT=setTimeout(()=>{if(!me)return;try{localStorage.setItem(CKEY,JSON.stringify({u:me.id,items:{...S.pages,...S.tasks}}))}catch(e){}},300)}
+let cacheT;function saveCache(){clearTimeout(cacheT);cacheT=setTimeout(()=>{if(!me)return;try{localStorage.setItem(CKEY,JSON.stringify({u:me.id,since:S.since||'',items:{...S.pages,...S.tasks}}))}catch(e){}},300)}
 function put(id){
   clearTimeout(timers[id]);delete timers[id];saveCache();
   dirty.add(id);pending.add(id);savePending();
@@ -418,14 +418,34 @@ function applyRow(id,v){
   saveCache();render();
 }
 let pulling=false,lastPull=0,chan=null,sleepT=null;
+/* Sync: the first time, download everything. After that, only rows the database changed since the last sync
+   (it stamps each change with its own clock), so finished tasks aren't downloaded again.
+   Deletions can't show up as changes, so compare a count (a single number) and fetch the list of ids only if it differs. */
+const OVERLAP=30000; // re-check the 30 seconds before the newest change too, in case a slow save landed out of order
+async function pageAll(build){const all=[];for(let from=0;;from+=1000){const r=await build().range(from,from+999);if(r.error)throw r.error;all.push(...r.data);if(r.data.length<1000)break}return all}
 async function pull(force){
   if(!sb||!me||pulling)return;
   if(!force&&chan&&Date.now()-lastPull<30000)return; // live updates already keep things current
   pulling=true;
   try{
-    const all=[];
-    for(let from=0;;from+=1000){const r=await sb.from('items').select('id,data').range(from,from+999);if(r.error)throw r.error;all.push(...r.data);if(r.data.length<1000)break}
-    ingest(all.map(r=>({id:r.id,data:()=>r.data})));S.loaded=true;failed=false;lastPull=Date.now();saveCache();render();
+    const since=S.since||'';
+    const rows=await pageAll(()=>{let q=sb.from('items').select('id,data,updated_at');if(since)q=q.gt('updated_at',since);return q.order('updated_at').order('id')});
+    if(!since)ingest(rows.map(r=>({id:r.id,data:()=>r.data})));
+    else for(const r of rows){if(dirty.has(r.id))continue;delete S.pages[r.id];delete S.tasks[r.id];const v=r.data;if(v&&typeof v==='object'){const o={...v,id:r.id};if(v.k==='p')S.pages[r.id]=o;else if(v.k==='t')S.tasks[r.id]=o}}
+    const newest=rows.reduce((m,r)=>r.updated_at>m?r.updated_at:m,'');
+    if(newest){const t=new Date(new Date(newest).getTime()-OVERLAP).toISOString();if(!since||t>since)S.since=t}
+    if(since&&!pending.size){
+      const c=await sb.from('items').select('id',{count:'exact',head:true});
+      const local=Object.keys(S.pages).length+Object.keys(S.tasks).length;
+      if(!c.error&&typeof c.count==='number'&&c.count!==local){
+        const ids=new Set((await pageAll(()=>sb.from('items').select('id').order('id'))).map(r=>r.id));
+        for(const id of [...Object.keys(S.pages),...Object.keys(S.tasks)])if(!ids.has(id)&&!dirty.has(id)){delete S.pages[id];delete S.tasks[id]}
+        // anything on the server we don't have (e.g. an old cache): fetch just those
+        const have=new Set([...Object.keys(S.pages),...Object.keys(S.tasks)]),miss=[...ids].filter(id=>!have.has(id));
+        for(let i=0;i<miss.length;i+=200){const r=await sb.from('items').select('id,data').in('id',miss.slice(i,i+200));if(r.error)throw r.error;for(const x of r.data){const v=x.data;if(v&&v.k==='p')S.pages[x.id]={...v,id:x.id};else if(v&&v.k==='t')S.tasks[x.id]={...v,id:x.id}}}
+      }
+    }
+    S.loaded=true;failed=false;lastPull=Date.now();saveCache();render();
   }catch(err){console.warn('load failed',err);failed=true;if(!S.loaded&&Object.keys(S.pages).length)S.loaded=true;render()}
   pulling=false;updSync();
 }
@@ -433,7 +453,7 @@ function start(user){
   if(me&&me.id===user.id)return;
   me=user;S.mode='db';hideGate();
   $('#who').textContent=user.email||'';
-  try{const c=JSON.parse(localStorage.getItem(CKEY)||'null');if(c&&c.u===user.id&&c.items)ingest(Object.entries(c.items).map(([id,v])=>({id,data:()=>v})))}catch(e){}
+  try{const c=JSON.parse(localStorage.getItem(CKEY)||'null');if(c&&c.u===user.id&&c.items){ingest(Object.entries(c.items).map(([id,v])=>({id,data:()=>v})));S.since=c.since||''}}catch(e){}
   for(const id of pending)dirty.add(id);
   setSync('Syncing…');render();
   listen();
