@@ -398,7 +398,7 @@ function buildWidget(data,family,param,note){
 }
 async function widgetData(){
   try{return{data:await loadItems()}}
-  catch(e){if(e.signedOut)return{data:null};const c=loadCache();return{data:c,note:c?'Offline':'Couldn’t connect'}}
+  catch(e){if(e.signedOut)return{data:null};const c=loadCache();const why=String(e.message||e).slice(0,90);return{data:c,note:c?'Offline':'Couldn’t connect: '+why,error:why}}
 }
 
 /* ---------- main ---------- */
@@ -429,8 +429,7 @@ async function main(){
       else{const b=new Alert();b.title='Add a task';b.message='Write it naturally, e.g. “Call mom tomorrow at 3pm”.';b.addTextField('What needs doing?');b.addAction('Add');b.addCancelAction('Cancel');if(await b.present()!==-1)text=b.textFieldValue(0)}
       if(text.trim()){let msg;try{msg=await handleSay(text)}catch(e){msg='Couldn’t reach your tasks: '+e.message}await say(msg)}
     }
-    if(i===2){const{data,note}=await widgetData();await buildWidget(data,'medium','',note).presentMedium()}
-    if(i===3){const{data,note}=await widgetData();await buildWidget(data,'accessoryRectangular','',note).presentAccessoryRectangular()}
+    if(i===2||i===3){const{data,note,error}=await widgetData();if(error)await say('Couldn’t load your tasks: '+error);const w=buildWidget(data,i===2?'medium':'accessoryRectangular','',note);if(i===2)await w.presentMedium();else await w.presentAccessoryRectangular()}
     if(i===4){Safari.open(CONFIG.site);return}
     if(i===5){setSession(null);try{fm.remove(cachePath)}catch(e){}await say('Signed out.');return}
   }
