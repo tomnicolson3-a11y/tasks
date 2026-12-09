@@ -4,7 +4,7 @@
 /* Tasks for Scriptable: home-screen and lock-screen widget, Siri voice commands, quick add.
    Get this script with your details filled in from the Tasks app: Settings → Copy widget script. */
 const CONFIG={url:"__SUPABASE_URL__",key:"__SUPABASE_KEY__",site:"__SITE_URL__"};
-const SCRIPT_VERSION="20261209183126"; // checked by the self-updater; set when the script is built
+const SCRIPT_VERSION="20261209183612"; // checked by the self-updater; set when the script is built
 /* Natural-language task parser, shared by the Tasks web app and the phone widget script.
    TaskNLP.parse("Call mom tomorrow at 3pm high priority", {pages, tasks}) -> [{type:'add', title:'Call mom', due:'2026-12-10', time:'15:00', pri:3, ...}] */
 const TaskNLP=(()=>{
@@ -340,14 +340,18 @@ async function signIn(){
 }
 async function say(msg){const a=new Alert();a.title='Tasks';a.message=msg;a.addAction('OK');await a.present()}
 
-async function loadItems(){
+async function loadItems(openOnly){
   const t=await token();if(!t)throw Object.assign(new Error('signed-out'),{signedOut:true});
-  const rows=await http('/rest/v1/items?select=id,data&limit=5000',{token:t});
+  let rows;
+  // the widget only needs pages and unfinished tasks, so finished ones (which pile up over time) aren't downloaded
+  if(openOnly){try{rows=await http('/rest/v1/items?select=id,data&or=(data->>k.eq.p,data->>status.neq.done)&limit=5000',{token:t})}catch(e){if(e.code!==400)throw e}}
+  if(!rows)rows=await http('/rest/v1/items?select=id,data&limit=5000',{token:t});
   const pages={},tasks={};
   for(const r of rows||[]){const v=r.data;if(!v||typeof v!=='object')continue;const o=Object.assign({},v,{id:r.id});if(v.k==='p')pages[r.id]=o;else if(v.k==='t')tasks[r.id]=o}
-  try{fm.writeString(cachePath,JSON.stringify({pages,tasks,at:Date.now()}))}catch(e){}
+  writeCache({pages,tasks});
   return{pages,tasks};
 }
+function writeCache(d){try{fm.writeString(cachePath,JSON.stringify({pages:d.pages,tasks:d.tasks,at:Date.now()}))}catch(e){}}
 function loadCache(){try{return fm.fileExists(cachePath)?JSON.parse(fm.readString(cachePath)):null}catch(e){return null}}
 async function save(id,data){const t=await token();const me=getSession().user.id;
   await http('/rest/v1/items',{method:'POST',token:t,prefer:'resolution=merge-duplicates,return=minimal',body:[{id,user_id:me,data,updated_at:new Date().toISOString()}]})}
@@ -405,6 +409,7 @@ async function handleSay(text,cur){
       else if(a.type==='reschedule'){t.due=a.due||'';t.time=a.time||'';t.end=a.end||'';await save(t.id,strip(t));msgs.push('Moved '+t.title+' to '+(whenText(t.due)||'no date')+(t.time?(t.end?', '+TaskNLP.fmtRange(t.time,t.end):' at '+TaskNLP.fmtTime(t.time)):''))}
     }catch(e){msgs.push('Couldn’t save “'+(a.title||'that')+'”: '+e.message)}
   }
+  writeCache({pages,tasks});
   if(shopAdded.length){const n=shopAdded.map(x=>x[0]);msgs.unshift('Added '+(n.length>2?n.slice(0,-1).join(', ')+' and '+n[n.length-1]:n.join(' and '))+' to '+(pages[shopAdded[0][1]].name||'your list'))}
   return msgs.join('. ')+'.';
 }
@@ -433,9 +438,11 @@ function rightLabel(t){
   if(t.due){let d=TaskNLP.fmtDate(t.due);d=d==='Tomorrow'?'Tmrw':/^[A-Z][a-z]+day$/.test(d)?d.slice(0,3):d;return{text:d+(t.time?' '+TaskNLP.fmtTime(t.time):''),color:COL.mut}}
   return{text:'',color:COL.mut};
 }
+// every 15 minutes in the day; overnight (11pm to 6am) wait until 6am
+function nextRefresh(){const n=new Date(),h=n.getHours();if(h>=23||h<6){const six=new Date(n);six.setHours(6,0,0,0);if(six<=n)six.setDate(six.getDate()+1);return six}return new Date(n.getTime()+15*60000)}
 function txt(stack,s,size,color,weight){const t=stack.addText(String(s));t.font=weight==='bold'?Font.boldSystemFont(size):weight==='semi'?Font.semiboldSystemFont(size):Font.systemFont(size);t.textColor=color;t.lineLimit=1;return t}
 function buildWidget(data,family,param,note){
-  const w=new ListWidget();w.url=CONFIG.site;w.refreshAfterDate=new Date(Date.now()+15*60000);
+  const w=new ListWidget();w.url=CONFIG.site;w.refreshAfterDate=nextRefresh();
   if(!/^accessory/.test(family)){w.backgroundColor=COL.bg;w.setPadding(14,14,12,14)}
   if(!data){
     if(family==='accessoryInline'){w.addText('Tasks: open Scriptable to sign in');return w}
@@ -481,7 +488,9 @@ function buildWidget(data,family,param,note){
   return w;
 }
 async function widgetData(){
-  try{return{data:await loadItems()}}
+  // several widgets (home screen, lock screen, Groceries) refresh together: share one download for 3 minutes
+  const c0=loadCache();if(c0&&c0.at&&Date.now()-c0.at<180000&&getSession())return{data:c0};
+  try{return{data:await loadItems(true)}}
   catch(e){if(e.signedOut)return{data:null};const c=loadCache();const why=String(e.message||e).slice(0,90);return{data:c,note:c?'Offline':'Couldn’t connect: '+why,error:why}}
 }
 
@@ -494,6 +503,9 @@ async function selfUpdate(force){
     if(!force&&Date.now()-last<6*3600e3)return false;
     try{fm.writeString(updPath,JSON.stringify({at:Date.now()}))}catch(e){}
     const base=CONFIG.site.replace(/[?#].*$/,'').replace(/[^/]*$/,'');
+    // check a 14-byte version file first; only download the full script when there is something new
+    try{const vr=new Request(base+'widget-version.txt?v='+Date.now());vr.timeoutInterval=8;const v=(await vr.loadString()).trim();
+      if(vr.response&&vr.response.statusCode===200&&/^\d{14}$/.test(v)&&!(v>SCRIPT_VERSION))return false}catch(e){}
     const r=new Request(base+'widget.js?v='+Date.now());r.timeoutInterval=8;
     const src=await r.loadString();
     if(!r.response||r.response.statusCode!==200)return false;
@@ -528,7 +540,7 @@ async function quickAdd(pid){
 /* tap a task on the widget: tick it off, then show the list so more can be ticked (or undone) */
 async function tickSheet(param,firstId){
   if(!getSession()&&!(await signIn())){closeApp();return}
-  let data;try{data=await loadItems()}catch(e){await say(e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message);closeApp();return}
+  let data;try{data=await loadItems(true)}catch(e){await say(e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message);closeApp();return}
   const{tasks}=data,pick=pickTasks(data,param),list=pick.list.slice(0,60),pending=[];let note='',addAfter=false;
   const tbl=new UITable();tbl.showSeparators=true;
   async function toggle(t){const done=t.status!=='done';t.status=done?'done':'todo';t.doneAt=done?Date.now():null;
@@ -554,6 +566,7 @@ async function tickSheet(param,firstId){
   draw();
   await tbl.present(false);
   await Promise.all(pending);
+  writeCache(data);
   if(addAfter){await quickAdd(pick.page);return}
   closeApp();
 }

@@ -390,10 +390,12 @@ async function pump(id){
   else if(e.has){/* retried later */}
   if(ok&&e.has)pump(id);
   const nx=waiting.shift();if(nx)pump(nx);
-  if(ok&&!pending.size)failed=false;
+  if(ok){retryN=0;if(!pending.size)failed=false}
   updSync();
 }
-function scheduleRetry(){clearTimeout(retryT);retryT=setTimeout(flush,15000)}
+let retryN=0;
+// failed saves retry after 15s, 30s, 1m, 2m, then every 5m; not while offline or in the background (coming back retries at once)
+function scheduleRetry(){clearTimeout(retryT);if(!navigator.onLine||document.hidden)return;retryT=setTimeout(flush,Math.min(300000,15000*2**retryN++))}
 function flush(){if(!me)return;for(const id of pending){const e=Q[id]||(Q[id]={busy:false,has:false});e.has=true;pump(id)}}
 function setSync(t,cls){const el=$('#sync');el.className='sync '+(cls||'');el.querySelector('span').textContent=t}
 function updSync(){
@@ -415,13 +417,15 @@ function applyRow(id,v){
   if(v&&typeof v==='object'){const o={...v,id};if(v.k==='p')S.pages[id]=o;else if(v.k==='t')S.tasks[id]=o}
   saveCache();render();
 }
-let pulling=false;
-async function pull(){
-  if(!sb||!me||pulling)return;pulling=true;
+let pulling=false,lastPull=0,chan=null,sleepT=null;
+async function pull(force){
+  if(!sb||!me||pulling)return;
+  if(!force&&chan&&Date.now()-lastPull<30000)return; // live updates already keep things current
+  pulling=true;
   try{
     const all=[];
     for(let from=0;;from+=1000){const r=await sb.from('items').select('id,data').range(from,from+999);if(r.error)throw r.error;all.push(...r.data);if(r.data.length<1000)break}
-    ingest(all.map(r=>({id:r.id,data:()=>r.data})));S.loaded=true;failed=false;saveCache();render();
+    ingest(all.map(r=>({id:r.id,data:()=>r.data})));S.loaded=true;failed=false;lastPull=Date.now();saveCache();render();
   }catch(err){console.warn('load failed',err);failed=true;if(!S.loaded&&Object.keys(S.pages).length)S.loaded=true;render()}
   pulling=false;updSync();
 }
@@ -432,16 +436,26 @@ function start(user){
   try{const c=JSON.parse(localStorage.getItem(CKEY)||'null');if(c&&c.u===user.id&&c.items)ingest(Object.entries(c.items).map(([id,v])=>({id,data:()=>v})))}catch(e){}
   for(const id of pending)dirty.add(id);
   setSync('Syncing…');render();
-  sb.channel('items-'+user.id)
+  listen();
+  $('#sWho').textContent=user.email||'';
+  pull(true).then(()=>{flush();handleParams()});loadFeed();
+}
+function listen(){
+  if(chan||!me)return;const user=me;
+  chan=sb.channel('items-'+user.id)
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'items',filter:'user_id=eq.'+user.id},p=>applyRow(p.new&&p.new.id,p.new&&p.new.data))
     .on('postgres_changes',{event:'UPDATE',schema:'public',table:'items',filter:'user_id=eq.'+user.id},p=>applyRow(p.new&&p.new.id,p.new&&p.new.data))
     .on('postgres_changes',{event:'DELETE',schema:'public',table:'items'},p=>{const id=p.old&&p.old.id;if(id&&(S.pages[id]||S.tasks[id]))applyRow(id,null)})
     .subscribe();
-  $('#sWho').textContent=user.email||'';
-  pull().then(()=>{flush();handleParams()});loadFeed();
 }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&me){pull();flush()}});
-window.addEventListener('online',()=>{if(me){pull();flush()}});
+function sleepLive(){if(chan){try{sb.removeChannel(chan)}catch(e){}chan=null}}
+// in the background for 5+ minutes: close the live connection (saves battery on a laptop); reconnect and catch up on return
+document.addEventListener('visibilitychange',()=>{
+  if(!me)return;
+  if(document.visibilityState==='visible'){clearTimeout(sleepT);const woke=!chan;listen();pull(woke);flush()}
+  else{clearTimeout(sleepT);clearTimeout(retryT);sleepT=setTimeout(sleepLive,300000)}
+});
+window.addEventListener('online',()=>{if(me){retryN=0;pull(true);flush()}});
 window.addEventListener('offline',updSync);
 
 /* ---------- sign-in (email + password) ---------- */
