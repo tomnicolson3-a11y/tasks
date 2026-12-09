@@ -4,6 +4,7 @@
 /* Tasks for Scriptable: home-screen and lock-screen widget, Siri voice commands, quick add.
    Get this script with your details filled in from the Tasks app: Settings → Copy widget script. */
 const CONFIG={url:"__SUPABASE_URL__",key:"__SUPABASE_KEY__",site:"__SITE_URL__"};
+const SCRIPT_VERSION="20261209180902"; // checked by the self-updater; set when the script is built
 /* Natural-language task parser, shared by the Tasks web app and the phone widget script.
    TaskNLP.parse("Call mom tomorrow at 3pm high priority", {pages, tasks}) -> [{type:'add', title:'Call mom', due:'2026-12-10', time:'15:00', pri:3, ...}] */
 const TaskNLP=(()=>{
@@ -436,6 +437,29 @@ async function widgetData(){
 }
 
 /* ---------- main ---------- */
+/* ---------- self-update: fetch the newest script from your Tasks site ---------- */
+const updPath=fm.joinPath(fm.documentsDirectory(),'tasks-update-check.json');
+async function selfUpdate(force){
+  try{
+    let last=0;try{if(fm.fileExists(updPath))last=JSON.parse(fm.readString(updPath)).at||0}catch(e){}
+    if(!force&&Date.now()-last<6*3600e3)return false;
+    try{fm.writeString(updPath,JSON.stringify({at:Date.now()}))}catch(e){}
+    const base=CONFIG.site.replace(/[?#].*$/,'').replace(/[^/]*$/,'');
+    const r=new Request(base+'widget.js?v='+Date.now());r.timeoutInterval=8;
+    const src=await r.loadString();
+    if(!r.response||r.response.statusCode!==200)return false;
+    const m=src.match(/const SCRIPT_VERSION="(\d{14})"/);
+    if(!m||!(m[1]>SCRIPT_VERSION))return false;
+    // placeholder names are built in pieces so filling in your settings never rewrites them here
+    const P=n=>'__'+n+'__',PU=P('SUPABASE'+'_URL'),PK=P('SUPABASE'+'_KEY'),PS=P('SITE'+'_URL');
+    if(src.indexOf(PU)<0||src.indexOf('const TaskNLP=')<0||src.indexOf('async function main()')<0)return false;
+    const filled=src.split(PU).join(CONFIG.url).split(PK).join(CONFIG.key).split(PS).join(CONFIG.site);
+    const path=module.filename;if(!path)return false;
+    const fw=path.indexOf('Mobile Documents')>=0?FileManager.iCloud():FileManager.local();
+    fw.writeString(path,filled);
+    return m[1];
+  }catch(e){return false}
+}
 function addUrl(){let n='Tasks';try{n=Script.name()||n}catch(e){}return 'scriptable:///run/'+encodeURIComponent(n)+'?action=add'}
 function closeApp(){try{if(typeof App!=='undefined'&&App.close)App.close()}catch(e){}}
 async function quickAdd(){
@@ -445,6 +469,7 @@ async function quickAdd(){
   const i=await a.present();let text='';
   if(i===0)text=a.textFieldValue(0);else if(i===1){try{text=await Dictation.start()}catch(e){text=''}}
   if(text&&text.trim()){let msg;try{msg=await handleSay(text)}catch(e){msg=e.signedOut?'Please sign in again: run the Tasks script in Scriptable.':'Couldn’t reach your tasks: '+e.message}await say(msg)}
+  await selfUpdate(false);
   closeApp();
 }
 async function main(){
@@ -452,6 +477,7 @@ async function main(){
   const input=(args.shortcutParameter&&String(args.shortcutParameter))||(args.plainTexts&&args.plainTexts[0])||(args.queryParameters&&args.queryParameters.say)||'';
   if(!config.runsInWidget&&args.queryParameters&&args.queryParameters.action==='add'){await quickAdd();return}
   if(config.runsInWidget){
+    await selfUpdate(false);
     const{data,note}=await widgetData();
     Script.setWidget(buildWidget(data,config.widgetFamily||'medium',(args.widgetParameter||'').trim(),note));return;
   }
@@ -460,8 +486,11 @@ async function main(){
     let msg;try{msg=await handleSay(input)}catch(e){msg=e.signedOut?'Open Scriptable and run the Tasks script once to sign in.':'Couldn’t reach your tasks: '+e.message}
     Script.setShortcutOutput(msg);
     if(config.runsInApp&&!config.runsWithSiri&&!args.shortcutParameter)await say(msg);
+    await selfUpdate(false);
     return;
   }
+  const updated=await selfUpdate(true);
+  if(updated){await say('Tasks was updated to the latest version. Run it again to use the new features.');return}
   if(!getSession()){if(!(await signIn()))return;await say('Signed in. Now add a Scriptable widget to your home screen and choose this script.')}
   while(true){
     const s=getSession();if(!s)return;
